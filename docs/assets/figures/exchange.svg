@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 288">
+  <title>Spin exchange graph grouped by up spins on the even sublattice</title>
+  <path d="M350 16L150 16" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 16L150 80" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M150 16L350 48" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M150 16L350 112" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M150 16L24 144" stroke="#2970ac" stroke-width="1.7"/>
+  <path d="M350 48L150 48" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 48L476 144" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 48L150 176" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M150 48L350 80" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 112L476 144" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 112L150 144" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 112L150 240" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M476 144L350 80" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M476 144L350 208" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M476 144L350 176" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M476 144L350 272" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 80L150 112" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 80L150 80" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 208L150 112" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 208L150 208" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 208L150 272" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M150 112L350 144" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M150 112L24 144" stroke="#2970ac" stroke-width="1.7"/>
+  <path d="M350 144L150 176" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M150 144L350 176" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 176L150 80" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 176L150 208" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M150 80L24 144" stroke="#2970ac" stroke-width="1.7"/>
+  <path d="M150 208L24 144" stroke="#2970ac" stroke-width="1.7"/>
+  <path d="M150 208L350 240" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M24 144L150 176" stroke="#2970ac" stroke-width="1.7"/>
+  <path d="M24 144L150 240" stroke="#2970ac" stroke-width="1.7"/>
+  <path d="M150 176L350 272" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 240L150 240" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M150 240L350 272" stroke="#a3b8cb" stroke-width="1.7"/>
+  <path d="M350 272L150 272" stroke="#a3b8cb" stroke-width="1.7"/>
+  <circle cx="24" cy="144" r="10" fill="#22649c" stroke="white" stroke-width="2"><title>↓↑↓↑↓↑</title></circle>
+  <circle cx="150" cy="16" r="7" fill="#22649c" stroke="white" stroke-width="2"><title>↑↑↓↑↓↓</title></circle>
+  <circle cx="150" cy="48" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↑↑↓↓↓↑</title></circle>
+  <circle cx="150" cy="80" r="7" fill="#22649c" stroke="white" stroke-width="2"><title>↓↑↑↓↓↑</title></circle>
+  <circle cx="150" cy="112" r="7" fill="#22649c" stroke="white" stroke-width="2"><title>↑↓↓↑↓↑</title></circle>
+  <circle cx="150" cy="144" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↓↑↑↑↓↓</title></circle>
+  <circle cx="150" cy="176" r="7" fill="#22649c" stroke="white" stroke-width="2"><title>↓↑↓↓↑↑</title></circle>
+  <circle cx="150" cy="208" r="7" fill="#22649c" stroke="white" stroke-width="2"><title>↓↑↓↑↑↓</title></circle>
+  <circle cx="150" cy="240" r="7" fill="#22649c" stroke="white" stroke-width="2"><title>↓↓↑↑↓↑</title></circle>
+  <circle cx="150" cy="272" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↓↓↓↑↑↑</title></circle>
+  <circle cx="350" cy="16" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↑↑↑↓↓↓</title></circle>
+  <circle cx="350" cy="48" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↑↑↓↓↑↓</title></circle>
+  <circle cx="350" cy="80" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↑↓↑↓↓↑</title></circle>
+  <circle cx="350" cy="112" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↑↓↑↑↓↓</title></circle>
+  <circle cx="350" cy="144" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↑↓↓↓↑↑</title></circle>
+  <circle cx="350" cy="176" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↓↑↑↓↑↓</title></circle>
+  <circle cx="350" cy="208" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↑↓↓↑↑↓</title></circle>
+  <circle cx="350" cy="240" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↓↓↑↑↑↓</title></circle>
+  <circle cx="350" cy="272" r="7" fill="#243e56" stroke="white" stroke-width="2"><title>↓↓↑↓↑↑</title></circle>
+  <circle cx="476" cy="144" r="10" fill="#243e56" stroke="white" stroke-width="2"><title>↑↓↑↓↑↓</title></circle>
+</svg>

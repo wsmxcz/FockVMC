@@ -1,0 +1,49 @@
+[project]
+site_name = "FockVMC"
+site_url = "https://wsmxcz.github.io/FockVMC/"
+extra_css = ["assets/site.css"]
+repo_url = "https://github.com/wsmxcz/FockVMC"
+extra_javascript = [
+    "assets/mathjax.js",
+    "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js",
+]
+nav = [
+    { "Home" = "index.md" },
+    { "Install" = "install.md" },
+    { "Theory" = [
+        { "Variational Monte Carlo" = "theory/variational-monte-carlo.md" },
+        { "Variational Ansatz" = "theory/variational-ansatz.md" },
+        { "Symmetry Projection" = "theory/symmetry-projection.md" },
+        { "Importance Sampling" = "theory/importance-sampling.md" },
+        { "Stochastic Reconfiguration" = "theory/stochastic-reconfiguration.md" },
+        { "Electronic Hamiltonians" = "theory/electronic-hamiltonians.md" },
+    ] },
+    { "Examples" = [
+        { "Exact Summation" = "examples/exact-summation.md" },
+        { "Heisenberg Model" = "examples/heisenberg-model.md" },
+        { "Fermi–Hubbard Model" = "examples/fermi-hubbard-model.md" },
+        { "Water" = "examples/water.md" },
+        { "Iron–Sulfur Cluster" = "examples/iron-sulfur-cluster.md" },
+    ] },
+    { "API" = "api/index.md" },
+    { "Development" = [
+        { "Architecture" = "development/architecture.md" },
+        { "Conventions" = "development/conventions.md" },
+    ] },
+]
+
+[project.theme]
+variant = "modern"
+features = ["navigation.tabs", "content.code.copy"]
+
+[project.theme.palette]
+scheme = "default"
+primary = "white"
+accent = "blue"
+
+[project.markdown_extensions.pymdownx.arithmatex]
+generic = true
+
+
+[project.markdown_extensions.md_in_html]
+[project.markdown_extensions.attr_list]

@@ -1,56 +1,62 @@
 # FockVMC
 
-FockVMC is a research codebase for Fock-space variational Monte Carlo, currently tailored for molecular electronic structure Hamiltonians.
+FockVMC is a compact JAX library for variational Monte Carlo in discrete
+Fock spaces, with applications to quantum spin systems, interacting fermions,
+and molecular electronic structure.
 
-Please note that this is an experimental codebase under active development, subject to frequent refactoring and breaking changes.
+[Documentation](https://wsmxcz.github.io/FockVMC/)
 
-## Install
+## Features
 
-Python 3.12+ and a C++20 compiler are required.
+- JAX kernels for CPU and GPU execution
+- Neural quantum states and symmetry projection
+- Importance sampling with Hamiltonian structure
+- Stochastic reconfiguration and MinSR
+- Efficient quantum chemistry support
+
+## Installation
+
+Requires Python 3.12 or later. From the repository root, run
 
 ```bash
-git clone https://github.com/wsmxcz/FockVMC.git
-cd FockVMC
-pip install -e .
+python -m pip install .
 ```
 
-## Scope
+## Examples
 
-```text
-hilbert    sectors and configurations
-operator   Hamiltonians and operators
-model      RBM and backflow wavefunctions
-sampler    Markov chains and proposals
-vstate     exact, selected-space, Monte Carlo, and IR estimators
-optimizer  SR and sample-space SR
-driver     optimization loop, logging, and MC checkpoints
-```
+See [examples](examples/) for lattice and molecular calculations.
 
 ## Related Papers
 
+The following publications correspond to earlier releases of FockVMC. The original implementations remain available in their respective releases.
+
+### v1.0.0 — Deterministic framework
+
 ```bibtex
 @article{che2026detnqs,
-  title = {A Deterministic Framework for Neural Network Quantum States in Quantum Chemistry},
-  author = {Che, Zheng},
+  author  = {Che, Zheng},
+  title   = {A Deterministic Framework for Neural Network Quantum States in Quantum Chemistry},
   journal = {Journal of Chemical Theory and Computation},
-  year = {2026},
-  doi = {10.1021/acs.jctc.6c00445}
+  year    = {2026},
+  doi     = {10.1021/acs.jctc.6c00445}
 }
 ```
 
-The early implementation corresponding to this paper is archived in the 1.0 branch. Starting from version 2.0, the codebase has undergone a major refactor and is now built around SelectedState.
+### v2.0.0 — Importance-reweighted VMC
 
 ```bibtex
-@online{che2026importance,
-  title = {Importance-Reweighted Fock-Space Variational Monte Carlo},
-  author = {Che, Zheng},
-  year = {2026},
-  doi = {10.48550/arXiv.2608.22925},
+@misc{che2026importance,
+  author        = {Che, Zheng},
+  title         = {Importance-Reweighted Fock-Space Variational Monte Carlo},
+  year          = {2026},
+  eprint        = {2608.22925v2},
+  archivePrefix = {arXiv},
+  doi           = {10.48550/arXiv.2608.22925v2}
 }
 ```
+
+Starting with v3.0.0, FockVMC focuses exclusively on Fock-space variational Monte Carlo. The deterministic framework has been discontinued.
 
 ## License
 
 MIT License. See [LICENSE](LICENSE).
-
-**Note**: I am open to PhD opportunities for Fall 2027. If our research interests align, feel free to reach out at [wsmxcz@gmail.com](mailto:wsmxcz@gmail.com) or visit my [Personal Homepage](https://wsmxcz.github.io/).

@@ -1,98 +1,25 @@
-# Build artifacts
-build/
-build-cpp/
-dist/
-_skbuild/
-*.egg-info/
-
-# CMake artifacts
-CMakeCache.txt
-CMakeFiles/
-CTestTestfile.cmake
-cmake-build-*/
-cmake_install.cmake
-compile_commands.json
-install_manifest.txt
-Makefile
-
-# Compiled outputs
-*.a
-*.app
-*.dll
-*.dylib
-*.exe
-*.lib
-*.o
-*.out
-*.so
-
-# Python caches and metadata
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-.coverage.*
-htmlcov/
-
-# Virtual environments
-.env/
+*.egg-info/
+build/
+dist/
+site/
+.cache/
 .venv/
-env/
-venv/
 
-# JAX/XLA caches
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
 jax_cache/
 xla_cache/
 
-# Local experiment outputs and generated data
-.benchmarks/
-documents/
-performance/
+# Local calculations
 runs/
-scans/
 data/
-*.ckpt
-*.csv
-*.h5
-*.hdf5
-*.joblib
-*.log
-*.model
-*.msgpack
-*.npy
-*.npz
-*.pdf
-*.pickle
-*.pkl
-*.pt
-*.pth
-*.jsonl
-*.json
 
-# Jupyter
-.ipynb_checkpoints/
-
-# Editors and IDEs
-.idea/
+# Editors and OS
 .vscode/
-*.suo
-*.swp
-*.swo
-*.user
-*~
-
-# OS files
+.idea/
 .DS_Store
-Thumbs.db
-ehthumbs.db
-
-# Temporary files
-*.bak
-*.backup
-*.pid
-*.seed
-*.temp
-*.tmp

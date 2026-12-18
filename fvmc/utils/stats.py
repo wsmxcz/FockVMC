@@ -2,112 +2,118 @@ from __future__ import annotations
 
 from typing import Any
 
+import jax
 import numpy as np
-from numpy.typing import NDArray
-from scipy.special import ndtri
-from scipy.stats import rankdata
-
-from . import precision
 
 
-def weight(
-    count: NDArray[Any],
-    logabs: NDArray[Any],
-    log_r: NDArray[Any],
-) -> tuple[NDArray[Any], dict[str, float]]:
-    """Construct normalized importance weights.
+def estimate(
+    logpsi: np.ndarray | jax.Array,
+    logr: np.ndarray | jax.Array,
+    actions: dict[str, tuple],
+    *,
+    n_chains: int,
+    n_coords: int,
+) -> tuple:
+    """Use a common scale for ψ/√r and Oψ/√r, including Oψ at nodes."""
+    xp = logpsi.__array_namespace__()
+    dtype = xp.result_type(float)
+    half_logr = 0.5 * logr.astype(dtype, copy=False)
+    logabs = logpsi.real.astype(dtype, copy=False) - half_logr
+    shift = logabs.max()
+    amplitude = xp.exp(logabs - shift)
+    phase = xp.exp(1j * logpsi.imag)
+    psi = amplitude * phase
+    weights = amplitude**2
 
-    Unique-ket convention:
+    def per_chain(x):
+        return x.reshape(-1, n_chains or 1, *x.shape[1:]).sum(axis=0)
 
-        omega_x = N_x exp(2 log|psi(x)| - log r(x)),
-        w_x = omega_x / sum_y omega_y.
-    """
-    dtype = precision.real("calc", host=True)
-    tiny = dtype(precision.tiny("calc"))
+    chain_weights = per_chain(weights)
+    total = chain_weights.sum()
+    residual = None
+    sqrtw = None
+    if n_coords:
+        norm = xp.sqrt(total)
+        sqrtw = amplitude / norm
 
-    count = precision.cast(count, "calc", "real", host=True).reshape(-1)
-    logabs = precision.cast(logabs, "calc", "real", host=True).reshape(-1)
-    log_r = precision.cast(log_r, "calc", "real", host=True).reshape(-1)
+    diagnostics = {}
+    if n_chains:
+        diagnostics["ess_weight"] = total**2 / xp.sum(weights**2)
+        diagnostics["w_max"] = weights.max() / total
+    if n_chains > 1:
+        denom = total - chain_weights
+        denom = xp.where(denom > 0, denom, xp.nan)
+        factor = xp.sqrt(n_chains - 1)
 
-    logw = dtype(2.0) * logabs - log_r
-    valid = (
-        np.isfinite(logw)
-        & np.isfinite(count)
-        & (count > 0.0)
-    )
+    obs = {}
+    for name, (value, logscale) in actions.items():
+        scale = xp.exp(logscale - half_logr - shift)
+        action = value[:, 0] * scale
+        source = psi if xp.iscomplexobj(action) else psi.real
+        first = per_chain(source.conj() * action)
+        mean = first.sum() / total
+        delta = action - source * mean
+        second = xp.abs(delta) ** 2
+        has_noise = value.shape[1] == 2
+        if has_noise:
+            # Centering removes the weighted mean's own contraction noise.
+            noise = (value[:, 1].real * scale) ** 2
+            second -= noise
+            correction = per_chain(weights * noise)
+        second = per_chain(second)
+        squared = second.sum()
+        var = squared / total
+        if has_noise:
+            var += correction.sum() / total**2
 
-    if not valid.any():
-        raise FloatingPointError("all importance weights are non-finite")
+        if n_chains > 1:
+            # Jackknife over chains, measuring each omitted-chain shift from the full mean.
+            mean_shift = (chain_weights * mean - first) / denom
+            leave_var = (squared - second) / denom - xp.abs(mean_shift) ** 2
+            if has_noise:
+                leave_var += (correction.sum() - correction) / denom**2
+            mcse = factor * xp.std(mean_shift.real)
+            if xp.iscomplexobj(mean):
+                mcse += 1j * factor * xp.std(mean_shift.imag)
+            var_mcse = factor * xp.std(leave_var)
+        else:
+            missing = xp.nan if n_chains else 0
+            if n_chains and xp.iscomplexobj(mean):
+                missing = complex(xp.nan, xp.nan)
+            mcse = xp.full_like(mean, missing)
+            var_mcse = xp.full_like(var, xp.nan if n_chains else 0)
+        obs[name] = {"mean": mean, "var": var, "mcse": mcse, "var_mcse": var_mcse}
 
-    scale = dtype(np.max(logw[valid]))
-    unorm = np.zeros_like(logw, dtype=dtype)
-    unorm[valid] = np.exp(logw[valid] - scale)
+        if n_coords and name == "energy":
+            # Rotate (H − E)ψ into the local phase frame of ψ.
+            rotated = phase.conj() * delta / norm
+            rotated = xp.where(sqrtw > 0, rotated, 0)
+            residual = xp.stack((rotated.real, rotated.imag)[:n_coords], axis=-1)
 
-    weighted = count * unorm
-    norm = np.sum(weighted)
-
-    if norm <= 0.0 or not np.isfinite(norm):
-        raise FloatingPointError("importance weights have zero total mass")
-
-    weight = weighted / norm
-    ess = norm * norm / max(np.sum(count * unorm * unorm), tiny)
-
-    return weight, {
-        "ess_frac": float(ess / max(1.0, np.sum(count))),
-        "w_max": float(np.max(weight)) if weight.size else 0.0,
-    }
-
-
-def moments(
-    weight: NDArray[Any],
-    value: NDArray[Any],
-) -> tuple[float, float]:
-    """Return the real weighted mean and absolute variance."""
-    mean = float(np.real(np.dot(weight, value)))
-    resid = value - mean
-    var = float(np.real(np.dot(weight, np.abs(resid) ** 2)))
-    return mean, var
-
-
-def autocorr(value: NDArray[Any]) -> NDArray[np.float64]:
-    """Return the mean autocorrelation of equal-length chains."""
-    n_step = value.shape[1]
-    n_fft = 1 << (2 * n_step - 1).bit_length()
-    resid = value - np.mean(value, axis=1, keepdims=True)
-    freq = np.fft.rfft(resid, n=n_fft, axis=1)
-    cov = np.fft.irfft(freq * freq.conj(), n=n_fft, axis=1)
-    cov = np.mean(cov[:, :n_step], axis=0)
-    cov /= np.arange(n_step, 0, -1)
-    return cov / cov[0]
-
-
-def int_time(acf: NDArray[Any]) -> float:
-    """Estimate integrated autocorrelation time with Geyer's sequence."""
-    size = acf.size // 2
-    pair = acf[: 2 * size].reshape(size, 2).sum(axis=1)
-    stop = np.flatnonzero(pair <= 0.0)
-    if stop.size:
-        pair = pair[: stop[0]]
-    pair = np.minimum.accumulate(pair)
-    return float(2.0 * np.sum(pair) - 1.0)
+    return (obs, diagnostics, total), sqrtw, residual
 
 
-def rhat(value: NDArray[Any]) -> float:
-    """Return rank-normalized folded split-Rhat for multiple chains."""
-    half = value.shape[1] // 2
-    value = value[:, : 2 * half]
-    split = np.concatenate((value[:, :half], value[:, half:]), axis=0)
-    folded = np.abs(split - np.median(split))
-    result = []
-
-    for draw in (split, folded):
-        rank = rankdata(draw, method="average").reshape(draw.shape)
-        size = draw.size
-        score = ndtri((rank - 0.375) / (size + 0.25))
-        mean = np.mean(score, axis=1)
-        within = np.mean(np.var(score, axis=1, ddof=1))
-        between = half * np.var(mean, ddof=1)
-        var = (half - 1.0) * within / half + between / half
-        result.append(np.sqrt(var / within))
-
-    return float(max(result))
+def statistics(
+    logpsi: np.ndarray | jax.Array,
+    logr: np.ndarray | jax.Array,
+    actions: dict[str, tuple],
+    sampling: dict,
+    *,
+    n_coords: int = 0,
+) -> tuple[dict[str, Any], Any, Any]:
+    """Return host estimates and optional optimizer inputs on the original device."""
+    n_chains = sampling["n_chains"]
+    # Keep exact sums on the host and reduce chain samples on the device.
+    reduce = estimate
+    if n_chains:
+        reduce = jax.jit(estimate, static_argnames=("n_chains", "n_coords"))
+    result, sqrtw, residual = reduce(logpsi, logr, actions, n_chains=n_chains, n_coords=n_coords)
+    (obs, diagnostics, total), sampling = jax.device_get((result, sampling))
+    if n_chains:
+        sampling["acceptance_rate"] = sampling.pop("n_accept") / sampling["n_samples"]
+    else:
+        del sampling["n_chains"]
+    if not np.isfinite(total) or total <= 0:
+        raise ValueError("measurements must have finite positive total weight")
+    sampling.update(diagnostics)
+    return {"obs": obs, "sampling": sampling}, sqrtw, residual

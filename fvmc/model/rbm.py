@@ -1,72 +1,90 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from dataclasses import field
 from typing import Any
 
 import jax
 import jax.numpy as jnp
 from flax import linen as nn
+from numpy.typing import DTypeLike
 
-from ..utils import precision
+from ..hilbert import FermionSector
 from .base import Model
 
 
 class RBM(Model):
-    """Complex RBM on spin-orbital occupation bitstrings."""
+    """Restricted Boltzmann wavefunction with visible spins s = 2n − 1."""
 
-    norb: int
-    alpha: int = 1
-    dtype: Any | None = None
+    sector: FermionSector | None = None
+    alpha: int = 1  # Hidden units per input mode.
+    dtype: DTypeLike = field(default_factory=lambda: jnp.result_type(complex), kw_only=True)
 
     @nn.compact
     def __call__(self, x: jax.Array) -> jax.Array:
-        dtype = precision.complex("model") if self.dtype is None else self.dtype
-
-        n_sorb = 2 * self.norb
-        n_hidden = self.alpha * n_sorb
-
-        orb = jnp.arange(self.norb, dtype=jnp.uint32)
-        word = (orb >> jnp.uint32(6)).astype(jnp.int32)
-        shift = (orb & jnp.uint32(63)).astype(jnp.uint64)
-
-        alpha_words = jnp.take(x[:, 0], word, axis=1)
-        beta_words = jnp.take(x[:, 1], word, axis=1)
-
-        alpha_occ = (alpha_words >> shift) & jnp.uint64(1)
-        beta_occ = (beta_words >> shift) & jnp.uint64(1)
-
-        occ = jnp.concatenate([alpha_occ, beta_occ], axis=-1)
-        x = 2 * occ.astype(dtype) - 1
-
-        init_std = 1.0e-2 / math.sqrt(n_sorb)
-
+        spin = 2 * (x if self.sector is None else self.sector.occ(x)) - 1
+        n_visible = spin.shape[-1]
+        components = (2,) if self.n_coords == 2 else ()
+        dtype = jnp.result_type(float)
         kernel = self.param(
             "kernel",
-            nn.initializers.normal(init_std),
-            (n_sorb, n_hidden),
+            nn.initializers.normal(1.0e-2 / math.sqrt(n_visible * self.n_coords)),
+            (n_visible, self.alpha * n_visible) + components,
             dtype,
         )
-        hidden_bias = self.param(
-            "hidden_bias",
-            nn.initializers.zeros,
-            (n_hidden,),
-            dtype,
+        hidden = self.param(
+            "hidden", nn.initializers.zeros, (self.alpha * n_visible,) + components, dtype
         )
-        visible_bias = self.param(
-            "visible_bias",
-            nn.initializers.zeros,
-            (n_sorb,),
-            dtype,
-        )
+        visible = self.param("visible", nn.initializers.zeros, (n_visible,) + components, dtype)
+        params = kernel, hidden, visible
+        if components:
+            params = jax.tree.map(lambda a: jax.lax.complex(a[..., 0], a[..., 1]), params)
+        kernel, hidden, visible = (a.astype(self.dtype) for a in params)
+        spin = spin.astype(kernel.dtype)
+        z = spin @ kernel + hidden
+        shift = jax.lax.stop_gradient(jnp.abs(z.real))
+        cosh = 0.5 * (jnp.exp(z - shift) + jnp.exp(-z - shift))
+        logpsi = spin @ visible + jnp.sum(shift + jnp.log(cosh), axis=-1)
+        return logpsi.astype(jnp.result_type(complex))
 
-        z = x @ kernel + hidden_bias
+    def linearize(
+        self,
+        params: Any,
+        x: jax.Array,
+        *,
+        sqrtw: jax.Array,
+        backward: int | None = None,
+        dtype: DTypeLike | None = None,
+    ) -> tuple[jax.Array, Callable[[Any], jax.Array]]:
+        """Return the Gram and tangent map from shared weighted tanh fields."""
+        dtype = jnp.result_type(dtype or float)
+        spin = (2 * (x if self.sector is None else self.sector.occ(x)) - 1).astype(dtype)
+        real = jnp.finfo(self.dtype).dtype
+        kernel, hidden = params["kernel"].astype(real), params["hidden"].astype(real)
+        if self.n_coords == 2:
+            kernel = jax.lax.complex(kernel[..., 0], kernel[..., 1])
+            hidden = jax.lax.complex(hidden[..., 0], hidden[..., 1])
+        z = spin.astype(kernel.dtype) @ kernel + hidden
+        sqrtw = sqrtw.astype(dtype)
+        target = jnp.promote_types(dtype, jnp.complex64) if self.n_coords == 2 else dtype
+        field = jnp.tanh(z).astype(target) * sqrtw[:, None]
+        overlap = spin @ spin.T
+        gram = (overlap + 1) * (field @ field.conj().T)
+        gram += overlap * sqrtw[:, None] * sqrtw[None, :]
 
-        # Stable complex log(cosh(z)).
-        s = jnp.where(jnp.real(z) >= 0, z, -z)
-        hidden = jnp.sum(
-            s + jnp.log1p(jnp.exp(-2 * s)) - math.log(2.0),
-            axis=-1,
-        )
-        visible = x @ visible_bias
+        def jvp(tangent: Any) -> jax.Array:
+            tangent = jax.tree.map(lambda a: a.astype(dtype), tangent)
+            if self.n_coords == 2:
+                tangent = jax.tree.map(lambda a: jax.lax.complex(a[..., 0], a[..., 1]), tangent)
+            value = sqrtw * (spin @ tangent["visible"])
+            value += jnp.sum(field * (spin @ tangent["kernel"] + tangent["hidden"]), axis=-1)
+            if self.n_coords == 2:
+                return jnp.stack((value.real, value.imag), axis=-1).reshape(-1)
+            return value.real
 
-        return (visible + hidden).reshape((x.shape[0],))
+        if self.n_coords == 2:
+            eye = jnp.eye(2, dtype=dtype)
+            rotation = jnp.array([[0, -1], [1, 0]], dtype=dtype)
+            gram = jnp.kron(gram.real, eye) + jnp.kron(gram.imag, rotation)
+        return gram, jvp

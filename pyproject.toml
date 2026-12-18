@@ -1,26 +1,22 @@
 [build-system]
-requires = [
-  "scikit-build-core>=0.10",
-  "nanobind>=2.0",
-]
-build-backend = "scikit_build_core.build"
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "fvmc"
-version = "2.0.0"
-description = "A research codebase for Fock-space variational Monte Carlo"
+version = "3.0.0"
+description = "Variational Monte Carlo in discrete Fock spaces with JAX"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-
 authors = [
   { name = "Zheng (Alex) Che", email = "wsmxcz@gmail.com" },
 ]
-
 dependencies = [
+  "cloudpickle>=3.0",
   "flax>=0.12",
-  "jax[cuda12]>=0.10",
+  "jax>=0.10",
   "matplotlib>=3.8",
   "numpy>=2.4",
   "optax>=0.2",
@@ -29,18 +25,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = [
-  "pytest",
-]
+docs = ["zensical>=0.1.6", "pymdown-extensions>=10.12"]
+dev = ["pytest>=8"]
 
-[tool.scikit-build]
-cmake.version = ">=3.20"
-cmake.build-type = "Release"
-
-wheel.packages = [
-  "fvmc",
-]
+[tool.setuptools.packages.find]
+include = ["fvmc*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fvmc.utils.batch.Batch"]

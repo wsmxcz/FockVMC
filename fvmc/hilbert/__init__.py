@@ -1,7 +1,4 @@
-from .det import DetSector
-from .sector import Sector
+from .fermion import FermionSector
+from .qudit import BosonSector, QuditSector, SpinSector
 
-__all__ = (
-    "DetSector",
-    "Sector",
-)
+__all__ = ("BosonSector", "FermionSector", "QuditSector", "SpinSector")

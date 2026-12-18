@@ -1,16 +1,19 @@
-from .fermion import annihilate, create, number
-from .hamiltonian import Hamiltonian
-from .rdm import density_correlation, rdm1, rdm2
-from .spin import S2, spin_correlation
+from .base import Hamiltonian, Operator
+from .bose import BoseHubbard
+from .coulomb import Coulomb
+from .fermion import S2, FermionHamiltonian
+from .hubbard import Hubbard
+from .local import LocalOperator
+from .spin import SpinHamiltonian
 
 __all__ = (
-    "Hamiltonian",
     "S2",
-    "annihilate",
-    "create",
-    "density_correlation",
-    "number",
-    "rdm1",
-    "rdm2",
-    "spin_correlation",
+    "BoseHubbard",
+    "Coulomb",
+    "FermionHamiltonian",
+    "Hamiltonian",
+    "Hubbard",
+    "LocalOperator",
+    "Operator",
+    "SpinHamiltonian",
 )

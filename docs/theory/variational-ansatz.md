@@ -1,0 +1,3 @@
+# Variational ansatz
+
+TODO

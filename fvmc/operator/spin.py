@@ -1,163 +1,72 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any
-
-import jax
+import jax.numpy as jnp
 import numpy as np
-from numpy.typing import NDArray
+from jax.typing import ArrayLike
+from numpy.typing import DTypeLike
 
-from ..hilbert import DetSector
-from ..model.base import to_ratio
-from ..utils import batch, tree
+from ..hilbert import SpinSector
+from ..utils import tree
+from .base import Hamiltonian
+from .local import LocalOperator
 
 
-@dataclass(frozen=True, slots=True)
-class S2:
-    """Total spin-squared operator."""
+@tree.register(dynamic=("sector", "terms"))
+class SpinHamiltonian(LocalOperator, Hamiltonian):
+    """Bilinear spin couplings and local fields in the Cartesian (x, y, z) basis."""
 
-    sector: DetSector
+    __slots__ = ()
 
-    def diag(self, ket: Any) -> NDArray[np.float64]:
-        ket = np.asarray(ket, dtype=np.uint64)
-        n_double = np.bitwise_count(ket[:, 0] & ket[:, 1]).sum(
-            axis=1,
-            dtype=np.int64,
-        )
-        n_single = self.sector.nelec - 2 * n_double
-        m = 0.5 * self.sector.spin
-        return m * m + 0.5 * n_single.astype(np.float64)
-
-    def local_conn(
+    def __init__(
         self,
-        ket: Any,
-    ) -> tuple[
-        NDArray[np.float64],
-        NDArray[np.int64],
-        NDArray[np.uint64],
-        NDArray[np.float64],
-    ]:
-        ket = np.ascontiguousarray(ket, dtype=np.uint64)
-        nket = ket.shape[0]
-        norb = self.sector.norb
-        orbital = np.arange(norb, dtype=np.int64)
-        word = orbital >> 6
-        bit = np.left_shift(np.uint64(1), (orbital & 63).astype(np.uint64))
+        sector: SpinSector,
+        bond: ArrayLike,
+        j: ArrayLike,
+        field: ArrayLike = 0.0,
+        *,
+        dtype: DTypeLike | None = None,
+    ) -> None:
+        real_dtype = jnp.result_type(dtype or float)
+        complex_dtype = np.promote_types(real_dtype, np.complex64)
+        bond = np.asarray(bond, dtype=np.int32, order="C").reshape(-1, 2)
+        n_bonds = len(bond)
+        j = np.asarray(j, dtype=complex_dtype if np.iscomplexobj(j) else real_dtype)
+        if j.ndim == 0:
+            j = np.full(n_bonds, j, dtype=j.dtype)
+        if j.shape == (n_bonds,):
+            j = j[:, None, None] * np.eye(3, dtype=j.dtype)
+        if j.shape != (n_bonds, 3, 3):
+            raise ValueError("j must be scalar, per-bond, or have shape (n_bonds, 3, 3)")
 
-        alpha = (ket[:, 0, word] & bit) != 0
-        beta = (ket[:, 1, word] & bit) != 0
-        aonly = alpha & ~beta
-        bonly = beta & ~alpha
-        single = alpha ^ beta
-        diag = (
-            0.25 * self.sector.spin**2
-            + 0.5 * single.sum(axis=1, dtype=np.int64)
+        field = np.asarray(field, dtype=complex_dtype if np.iscomplexobj(field) else real_dtype)
+        if field.ndim == 0:
+            z = np.zeros((sector.n_sites, 3), dtype=field.dtype)
+            z[:, 2] = field
+            field = z
+        if field.shape != (sector.n_sites, 3):
+            raise ValueError("field must be scalar or have shape (n_sites, 3)")
+
+        # Local index k represents the magnetic quantum number m = k - S.
+        dim = sector.dim
+        local_x = np.arange(dim, dtype=np.int32)
+        sz = local_x - sector.spin
+        factor = np.sqrt(sector.spin * (sector.spin + 1.0) - sz[:-1] * (sz[:-1] + 1.0))
+        op = np.zeros((3, dim, dim), dtype=complex_dtype)
+        op[0, local_x[1:], local_x[:-1]] = 0.5 * factor
+        op[0, local_x[:-1], local_x[1:]] = 0.5 * factor
+        op[1, local_x[1:], local_x[:-1]] = -0.5j * factor
+        op[1, local_x[:-1], local_x[1:]] = 0.5j * factor
+        op[2, local_x, local_x] = sz
+        site_h = np.einsum("na,aij->nij", field, op, optimize=True)
+        pair_h = np.einsum("eab,aij,bkl->eikjl", j, op, op, optimize=True)
+        pair_h = pair_h.reshape(n_bonds, dim * dim, dim * dim)
+
+        if not np.any(site_h.imag):
+            site_h = site_h.real
+        if not np.any(pair_h.imag):
+            pair_h = pair_h.real
+        super().__init__(
+            sector,
+            ((np.arange(sector.n_sites)[:, None], site_h), (bond, pair_h)),
+            dtype=real_dtype,
         )
-        count = (
-            aonly.sum(axis=1, dtype=np.int64)
-            * bonly.sum(axis=1, dtype=np.int64)
-        )
-        ptr = np.empty(nket + 1, dtype=np.int64)
-        ptr[0] = 0
-        np.cumsum(count, out=ptr[1:])
-        prefix = np.pad(np.cumsum(single, axis=1), ((0, 0), (1, 0)))
-
-        iket, p, q = np.nonzero(
-            aonly[:, :, None] & bonly[:, None, :]
-        )
-        bra = ket[iket].copy()
-        item = np.arange(iket.size)
-        wp = word[p]
-        wq = word[q]
-        bp = bit[p]
-        bq = bit[q]
-        bra[item, 0, wp] &= ~bp
-        bra[item, 1, wp] |= bp
-        bra[item, 1, wq] &= ~bq
-        bra[item, 0, wq] |= bq
-
-        left = np.minimum(p, q)
-        right = np.maximum(p, q)
-        parity = (prefix[iket, right] - prefix[iket, left + 1]) & 1
-        value = 2.0 * parity.astype(np.float64) - 1.0
-
-        return diag, ptr, bra, value
-
-
-def spin_correlation(state: Any, x: Any, weight: Any) -> np.ndarray:
-    """Return the orbital spin-correlation matrix."""
-    sector = state.hamiltonian.sector
-    norb = sector.norb
-    x = sector.asarray(x)
-    weight = np.asarray(weight, dtype=np.float64).reshape(-1)
-    weight /= np.sum(weight)
-    out = np.zeros((norb, norb), dtype=np.complex128)
-
-    ket_logpsi = batch.apply(state.model.logpsi, state.params, x)
-    ket_logpsi = tree.host(ket_logpsi)
-
-    orbital = np.arange(norb, dtype=np.int64)
-    word = orbital >> 6
-    bit = np.left_shift(np.uint64(1), (orbital & 63).astype(np.uint64))
-
-    for slc in batch.chunk(
-        x.shape[0],
-        expansion=sector.n_alpha * sector.n_beta,
-    ):
-        ket = x[slc]
-        mass = weight[slc]
-        alpha = (ket[:, 0, word] & bit) != 0
-        beta = (ket[:, 1, word] & bit) != 0
-        single = alpha ^ beta
-        sz = 0.5 * (alpha.astype(np.float64) - beta.astype(np.float64))
-        out += np.einsum("n,np,nq->pq", mass, sz, sz, optimize=True)
-        out[orbital, orbital] += 0.5 * np.einsum(
-            "n,np->p",
-            mass,
-            single,
-            optimize=True,
-        )
-
-        iket, p, q = np.nonzero(
-            (alpha & ~beta)[:, :, None]
-            & (beta & ~alpha)[:, None, :]
-        )
-        if iket.size == 0:
-            continue
-
-        bra = ket[iket].copy()
-        item = np.arange(iket.size)
-        wp = p >> 6
-        wq = q >> 6
-        bp = np.left_shift(np.uint64(1), (p & 63).astype(np.uint64))
-        bq = np.left_shift(np.uint64(1), (q & 63).astype(np.uint64))
-        bra[item, 0, wp] &= ~bp
-        bra[item, 1, wp] |= bp
-        bra[item, 1, wq] &= ~bq
-        bra[item, 0, wq] |= bq
-
-        prefix = np.pad(np.cumsum(single, axis=1), ((0, 0), (1, 0)))
-        left = np.minimum(p, q)
-        right = np.maximum(p, q)
-        parity = (prefix[iket, right] - prefix[iket, left + 1]) & 1
-        value = parity.astype(np.float64) - 0.5
-
-        raw, _, inverse = sector.unique(bra)
-        bra_logpsi = batch.bucket(
-            state.model.logpsi,
-            state.params,
-            raw,
-            in_axes=(None, 0),
-        )
-        bra_logpsi = tree.host(bra_logpsi)
-        ratio = np.asarray(
-            to_ratio(
-                jax.tree.map(lambda a: a[inverse], bra_logpsi),
-                jax.tree.map(lambda a: a[slc][iket], ket_logpsi),
-            )
-        ).reshape(-1)
-        transverse = mass[iket] * value * ratio
-        np.add.at(out, (p, q), transverse)
-        np.add.at(out, (q, p), transverse)
-
-    return np.real_if_close(out)

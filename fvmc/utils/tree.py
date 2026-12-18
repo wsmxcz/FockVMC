@@ -1,54 +1,32 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import jax
-import jax.numpy as jnp
-import numpy as np
-from jax import tree_util
 
 
-def host(tree: Any) -> Any:
-    """Move a PyTree to host NumPy arrays."""
-    return jax.tree.map(np.asarray, jax.device_get(tree))
+def register(
+    *, dynamic: tuple[str, ...] = (), static: tuple[str, ...] = ()
+) -> Callable[[type], type]:
+    """Register dynamic fields as PyTree leaves and static fields as metadata."""
+    fields = static + dynamic
 
+    def wrap(cls: type) -> type:
+        def flatten(obj: Any) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+            return (
+                tuple(getattr(obj, name) for name in dynamic),
+                tuple(getattr(obj, name) for name in static),
+            )
 
-def blocks(tree: Any, size: int | None = None, *aligned: Any):
-    """Yield ``(block, put, *aligned_blocks)`` over flattened leaves."""
-    leaves, spec = tree_util.tree_flatten(tree)
-    aligned_leaves = []
+        def unflatten(meta: tuple[Any, ...], leaves: tuple[Any, ...]) -> Any:
+            # Restore cached arrays without rerunning construction.
+            obj = object.__new__(cls)
+            for name, x in zip(fields, meta + leaves, strict=True):
+                object.__setattr__(obj, name, x)
+            return obj
 
-    for other in aligned:
-        other_leaves, other_spec = tree_util.tree_flatten(other)
-        if other_spec != spec:
-            raise ValueError("aligned trees must have the same structure")
-        aligned_leaves.append(other_leaves)
+        jax.tree_util.register_pytree_node(cls, flatten, unflatten)
+        return cls
 
-    if size is not None:
-        if size <= 0:
-            raise ValueError("size must be positive or None")
-
-    for i, leaf in enumerate(leaves):
-        leaf = jnp.asarray(leaf)
-        flat = leaf.reshape(-1)
-        if flat.size == 0:
-            continue
-        step = flat.size if size is None else size
-
-        for lo in range(0, flat.size, step):
-            hi = min(lo + step, flat.size)
-            extra = []
-
-            for other in aligned_leaves:
-                other_leaf = jnp.asarray(other[i])
-                if other_leaf.shape != leaf.shape:
-                    raise ValueError("aligned leaves must have the same shapes")
-                extra.append(other_leaf.reshape(-1)[lo:hi])
-
-            def put(block, *, i=i, lo=lo, hi=hi, shape=leaf.shape):
-                new = list(leaves)
-                flat_leaf = jnp.asarray(new[i]).reshape(-1)
-                new[i] = flat_leaf.at[lo:hi].set(block).reshape(shape)
-                return tree_util.tree_unflatten(spec, new)
-
-            yield (flat[lo:hi], put, *extra)
+    return wrap

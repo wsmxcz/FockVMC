@@ -1,116 +1,68 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import field
 from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from flax import linen as nn
-from numpy.typing import ArrayLike
+from numpy.typing import DTypeLike
 
-
-def slater_reference(alpha: ArrayLike, beta: ArrayLike) -> np.ndarray:
-    """Assemble occupied alpha/beta orbitals into a Slater reference."""
-    alpha = np.asarray(alpha, dtype=np.float64, order="C")
-    beta = np.asarray(beta, dtype=np.float64, order="C")
-
-    if alpha.ndim != 2 or beta.ndim != 2 or alpha.shape[0] != beta.shape[0]:
-        raise ValueError("alpha and beta must have shape (norb, n_elec)")
-
-    norb = alpha.shape[0]
-    n_alpha = alpha.shape[1]
-    n_beta = beta.shape[1]
-    ref_mat = np.zeros((n_alpha + n_beta, 2 * norb), dtype=np.float64)
-    ref_mat[:n_alpha, :norb] = alpha.T
-    ref_mat[n_alpha:, norb:] = beta.T
-    return ref_mat
-
-
-def to_logabs(logpsi: Any) -> Any:
-    """Extract log|psi| from real, complex, or signed output."""
-    if isinstance(logpsi, tuple):
-        return logpsi[1]
-
-    xp = np if isinstance(logpsi, np.ndarray) else jnp
-    if jnp.issubdtype(jnp.asarray(logpsi).dtype, jnp.complexfloating):
-        return xp.real(logpsi)
-
-    return logpsi
-
-
-def to_psi(logpsi: Any) -> Any:
-    """Exponentiate after a numerically stable global shift."""
-    if isinstance(logpsi, tuple):
-        sign, logabs = logpsi
-        xp = np if isinstance(logabs, np.ndarray) else jnp
-        return sign * xp.exp(logabs - xp.max(logabs))
-
-    xp = np if isinstance(logpsi, np.ndarray) else jnp
-
-    if jnp.issubdtype(jnp.asarray(logpsi).dtype, jnp.complexfloating):
-        return xp.exp(logpsi - xp.max(xp.real(logpsi)))
-
-    return xp.exp(logpsi - xp.max(logpsi))
-
-
-def to_ratio(num: Any, den: Any) -> Any:
-    """Return psi(num) / psi(den)."""
-    if isinstance(num, tuple):
-        sign_num, logabs_num = num
-        sign_den, logabs_den = den
-        xp = np if isinstance(logabs_num, np.ndarray) else jnp
-
-        safe_den = xp.where(sign_den != 0, sign_den, 1)
-        return (sign_num / safe_den) * xp.exp(logabs_num - logabs_den)
-
-    xp = np if isinstance(num, np.ndarray) else jnp
-    return xp.exp(num - den)
+from ..utils import batch
 
 
 class Model(nn.Module):
-    """Base class for real, complex, and signed-log wavefunctions."""
+    """Log wavefunction in canonical configuration order with real parameters."""
 
-    def __call__(self, x: Any) -> Any:
+    dtype: DTypeLike = field(default_factory=lambda: jnp.result_type(float), kw_only=True)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        object.__setattr__(self, "dtype", np.dtype(self.dtype))
+
+    @property
+    def n_coords(self) -> int:
+        """Real coordinates per log coefficient in the tangent space."""
+        return 2 if np.issubdtype(self.dtype, np.complexfloating) else 1
+
+    def __call__(self, x: jax.Array) -> jax.Array:
+        """Return complex logpsi[N], with -inf + 0j at nodes."""
         raise NotImplementedError
 
-    def apply(self, params: Any, x: Any) -> Any:
-        """Evaluate ``logpsi`` for configurations ``x``."""
-        return nn.Module.apply(self, {"params": params}, x)
+    def linearize(
+        self,
+        params: Any,
+        x: jax.Array,
+        *,
+        sqrtw: jax.Array,
+        backward: int | None = None,
+        dtype: DTypeLike | None = None,
+    ) -> tuple[jax.Array, Callable[[Any], jax.Array]]:
+        """Return G = J J.T and jvp(v) = J v in weighted, uncentered real coordinates.
 
-    def logpsi(self, theta: Any, x: Any) -> Any:
-        """Evaluate the raw wavefunction representation."""
-        out = self.apply(theta, x)
+        Each sample contributes the derivatives of log|ψ| and, for complex
+        models, arg ψ. Multiply both rows by sqrtw before forming the Gram matrix.
+        """
+        dtype = jnp.result_type(dtype or float)
+        n_coords = self.n_coords
 
-        if isinstance(out, tuple):
-            sign, logabs = out
-            return jax.lax.stop_gradient(sign), logabs
+        def coordinates(p: Any, xi: jax.Array) -> jax.Array:
+            value = self.apply({"params": p}, xi[None])[0]
+            return jnp.stack((value.real, value.imag)[:n_coords])
 
-        return out
+        derivative = jax.vmap(jax.jacrev(coordinates), in_axes=(None, 0))
+        jac, _ = batch.apply(lambda x_batch: derivative(params, x_batch), x, size=backward)
+        n_rows = len(x) * n_coords
+        row_scale = jnp.repeat(sqrtw.astype(dtype), n_coords)[:, None]
+        jac = jax.tree.map(lambda a: row_scale * a.reshape(n_rows, -1).astype(dtype), jac)
+        gram = jax.tree.reduce(jnp.add, jax.tree.map(lambda a: a @ a.T, jac))
 
-    def logabs(self, theta: Any, x: Any) -> Any:
-        """Evaluate log|psi_theta(x)|."""
-        return to_logabs(self.logpsi(theta, x))
+        def jvp(tangent: Any) -> jax.Array:
+            return jax.tree.reduce(
+                jnp.add,
+                jax.tree.map(lambda a, h: a @ h.astype(dtype).reshape(-1), jac, tangent),
+            )
 
-    def coord(self, theta: Any, x: Any) -> Any:
-        """Evaluate the real coordinate differentiated by autodiff."""
-        logpsi = self.logpsi(theta, x)
-
-        if isinstance(logpsi, tuple):
-            return logpsi[1]
-
-        if jnp.issubdtype(jnp.asarray(logpsi).dtype, jnp.complexfloating):
-            return jnp.stack((jnp.real(logpsi), jnp.imag(logpsi)), axis=-1)
-
-        return logpsi
-
-    def cotangent(self, logpsi: Any, dlogpsi: Any) -> Any:
-        """Map wavefunction cotangents to real autodiff coordinates."""
-        xp = np if isinstance(dlogpsi, np.ndarray) else jnp
-
-        if isinstance(logpsi, tuple):
-            return xp.real(dlogpsi)
-
-        if jnp.issubdtype(jnp.asarray(logpsi).dtype, jnp.complexfloating):
-            return xp.stack((xp.real(dlogpsi), xp.imag(dlogpsi)), axis=-1)
-
-        return xp.real(dlogpsi)
+        return gram, jvp

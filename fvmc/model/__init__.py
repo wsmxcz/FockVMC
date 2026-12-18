@@ -1,13 +1,15 @@
-from .backflow import Backflow, GBackflow, PBackflow, SBackflow
-from .base import Model, slater_reference
+from .base import Model
+from .jastrow import Jastrow
 from .rbm import RBM
+from .slater import Backflow, Slater
+from .symmetry import Projected, Symmetry
 
 __all__ = (
-    "Backflow",
-    "GBackflow",
-    "Model",
-    "PBackflow",
     "RBM",
-    "SBackflow",
-    "slater_reference",
+    "Backflow",
+    "Jastrow",
+    "Model",
+    "Projected",
+    "Slater",
+    "Symmetry",
 )

@@ -1,7 +1,12 @@
-from .psr import psr
+"""Real log-tangent updates with normalized sqrtw[N].
+
+residual[N, 1 or 2] is the centered, phase-rotated energy action in real
+and optional imaginary coordinates. sqrtw @ residual is zero. The factor
+of two belongs to the optimizer.
+"""
+
+from .grad import grad
+from .minsr import minsr
 from .sr import sr
 
-__all__ = (
-    "psr",
-    "sr",
-)
+__all__ = ("grad", "minsr", "sr")

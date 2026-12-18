@@ -1,79 +1,107 @@
 from __future__ import annotations
 
+import json
 import os
 import pickle
-import tempfile
+import platform
+from dataclasses import asdict, fields
+from importlib.metadata import version
 from pathlib import Path
-from typing import Any
+from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING
 
+import cloudpickle
 import jax
-import numpy as np
+
+from .batch import Batch
+
+FORMAT_VERSION = 3
+
+if TYPE_CHECKING:
+    from ..vmc import VMC
 
 
-def save(file: str | Path, tree: Any) -> Path:
-    """Atomically save a numerical tree to the exact path."""
-    path = Path(file)
-    path.parent.mkdir(parents=True, exist_ok=True)
+def save(path: str | Path, vmc: VMC) -> Path:
+    """Save the evolving VMC state alongside the shared experiment setup."""
+    path = Path(path)
+    folder = path / "checkpoints"
+    folder.mkdir(parents=True, exist_ok=True)
+    sampler = vmc.sampler
 
-    leaves, treedef = jax.tree_util.tree_flatten(jax.device_get(tree))
-    is_key = np.asarray(
-        [
-            hasattr(leaf, "dtype")
-            and jax.dtypes.issubdtype(leaf.dtype, jax.dtypes.prng_key)
-            for leaf in leaves
-        ],
-        dtype=bool,
+    files = {}
+    if not (path / "setup.pkl").exists():
+        # Serialize the static object graph once to preserve shared operators.
+        files[path / "meta.json"] = {
+            "format": FORMAT_VERSION,
+            "python": platform.python_version(),
+            "versions": {name: version(name) for name in ("jax", "flax", "optax", "cloudpickle")},
+            "x64": jax.config.x64_enabled,
+            "batch": asdict(vmc.batch),
+        }
+        files[path / "setup.pkl"] = {
+            "model": vmc.state.model,
+            "sampler": (
+                type(sampler),
+                {
+                    f.name: getattr(sampler, f.name)
+                    for f in fields(sampler)
+                    if f.init and f.name not in sampler.checkpoint_fields
+                },
+            ),
+            "vmc": {"optimizer": vmc.optimizer, "ops": vmc.ops},
+        }
+
+    values = {name: getattr(sampler, name) for name in sampler.checkpoint_fields}
+    file = folder / f"{vmc.n_steps:08d}.pkl"
+    files[file] = jax.device_get((vmc.state.params, values, vmc.opt_state, vmc.n_steps))
+
+    # Commit the log before exposing the corresponding restart point.
+    history = path / "history.jsonl"
+    if history.exists():
+        with history.open("rb") as stream:
+            os.fsync(stream.fileno())
+    for target, data in files.items():
+        with NamedTemporaryFile(dir=target.parent, delete_on_close=False) as stream:
+            if target.suffix == ".json":
+                stream.write(json.dumps(data, indent=2).encode())
+            else:
+                writer = pickle if target == file else cloudpickle
+                writer.dump(data, stream, protocol=pickle.HIGHEST_PROTOCOL)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            Path(stream.name).replace(target)
+    return file
+
+
+def load(path: str | Path, *, step: int | None = None) -> VMC:
+    """Restore an experiment without parameter initialization or chain burn-in."""
+    from ..vmc import VMC
+    from ..vstate import VState
+
+    path = Path(path)
+    meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
+    if meta.get("format") != FORMAT_VERSION:
+        raise ValueError(f"expected checkpoint format {FORMAT_VERSION}")
+    jax.config.update("jax_enable_x64", meta["x64"])
+    with (path / "setup.pkl").open("rb") as stream:
+        setup = pickle.load(stream)
+    folder = path / "checkpoints"
+    if step is None:
+        step = max(int(p.stem) for p in folder.glob("*.pkl"))
+    file = folder / f"{step:08d}.pkl"
+    with file.open("rb") as stream:
+        params, values, opt_state, n_steps = pickle.load(stream)
+
+    params, values, opt_state = jax.device_put((params, values, opt_state))
+    state = VState(setup["model"], params)
+    sampler_type, args = setup["sampler"]
+    sampler = sampler_type(**args, **values)
+    return VMC(
+        state,
+        sampler,
+        **setup["vmc"],
+        batch=Batch(**meta["batch"]),
+        opt_state=opt_state,
+        n_steps=n_steps,
     )
-    arrays: dict[str, np.ndarray] = {
-        "treedef": np.frombuffer(pickle.dumps(treedef), dtype=np.uint8),
-        "is_key": is_key,
-    }
-    for i, leaf in enumerate(leaves):
-        value = jax.random.key_data(leaf) if is_key[i] else leaf
-        arrays[f"leaf_{i}"] = np.asarray(value)
-
-    with tempfile.NamedTemporaryFile(
-        prefix=f".{path.name}.",
-        dir=path.parent,
-        delete=False,
-    ) as stream:
-        temp = stream.name
-        np.savez(stream, **arrays)
-    os.replace(temp, path)
-
-    return path
-
-
-def load(file: str | Path, *, key: str | None = None) -> Any:
-    """Load a numerical tree or one value from a top-level mapping."""
-    with np.load(Path(file), allow_pickle=False) as data:
-        treedef = pickle.loads(
-            bytes(np.asarray(data["treedef"], dtype=np.uint8))
-        )
-        is_key = np.asarray(data["is_key"], dtype=bool)
-
-        start = 0
-        stop = treedef.num_leaves
-        if key is not None:
-            node = treedef.node_data()
-            if node is None or node[0] is not dict:
-                raise ValueError("checkpoint root is not a mapping")
-
-            names = node[1]
-            if key not in names:
-                raise KeyError(key)
-
-            children = treedef.children()
-            index = names.index(key)
-            start = sum(child.num_leaves for child in children[:index])
-            treedef = children[index]
-            stop = start + treedef.num_leaves
-
-        leaves = [
-            jax.random.wrap_key_data(np.asarray(data[f"leaf_{i}"]))
-            if is_prng
-            else np.asarray(data[f"leaf_{i}"])
-            for i, is_prng in enumerate(is_key[start:stop], start=start)
-        ]
-
-    return jax.tree_util.tree_unflatten(treedef, leaves)

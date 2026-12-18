@@ -1,249 +1,246 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Self
 
 import jax
 import jax.numpy as jnp
-import numpy as np
+from jax.scipy.special import logsumexp
+from jax.typing import ArrayLike
 
-from ..utils import Timer, batch, precision
-from .base import ChainState, rank_table, sample_orbitals
+from ..hilbert import FermionSector, QuditSector
+from ..operator.base import Hamiltonian, Operator
+from ..utils import tree
+from ..utils.batch import Batch
+from ..vstate import VState
+from .base import Sampler
 
 
-@dataclass(frozen=True, slots=True)
-class MCSampler:
-    """Metropolis sampler with symmetric determinant proposals."""
+@tree.register(dynamic=("proposal", "x", "key"), static=("n_draws", "discard_steps"))
+@dataclass(slots=True, eq=False)
+class MCSampler(Sampler):
+    """Persistent Metropolis chains with local proposals and Born measurements."""
 
-    n_samples: int = 1024
-    n_chains: int = 1024
-    thermal_steps: int = 32
+    checkpoint_fields = ("x", "key")
+
+    proposal: FermionSector | QuditSector | Hamiltonian
+    x: jax.Array
+    key: jax.Array
+    n_draws: int = 1
     discard_steps: int = 1
-    rank: int | Mapping[int, float] | None = 1
 
-    def __post_init__(self) -> None:
-        if self.n_samples <= 0:
-            raise ValueError("n_samples must be positive")
-        if self.n_chains <= 0:
-            raise ValueError("n_chains must be positive")
-        if self.thermal_steps < 0:
-            raise ValueError("thermal_steps must be nonnegative")
-        if self.discard_steps <= 0:
-            raise ValueError("discard_steps must be positive")
-        if isinstance(self.rank, Mapping):
-            if not self.rank or not np.isclose(sum(self.rank.values()), 1.0):
-                raise ValueError("rank probabilities must be nonempty and sum to one")
-        elif self.rank is not None and (
-            not isinstance(self.rank, int) or self.rank <= 0
-        ):
-            raise ValueError("rank must be a positive integer, mapping, or None")
-
+    @classmethod
     def init(
-        self,
-        params: Any,
-        model: Any,
-        sector: Any,
+        cls,
+        sector: FermionSector | QuditSector,
+        state: VState,
         *,
-        chains: Any,
         key: jax.Array,
-        alpha: float,
-        timer: Timer | None = None,
-    ) -> ChainState:
-        """Initialize chains and thermalize them."""
-        timer = Timer(timing=False) if timer is None else timer
-        x = sector.asarray(chains)
-        if x.shape[0] != self.n_chains:
-            raise ValueError("chains size must equal sampler.n_chains")
-
-        with timer("unique"):
-            unique, _, index = sector.unique(x)
-        with timer("forward", n=unique.shape[0]):
-            value = batch.apply(model.logabs, params, unique)
-            logabs = precision.host(value, "calc", "real").reshape(-1)[index]
-
-        chain = ChainState(key=key, x=x, logabs=logabs)
-        for _ in range(self.thermal_steps):
-            chain, _ = self.step(
-                params,
-                model,
-                sector,
-                chain,
-                alpha=alpha,
-                timer=timer,
+        x: ArrayLike | None = None,
+        n_chains: int | None = None,
+        n_draws: int = 1,
+        thermal_steps: int = 32,
+        discard_steps: int = 1,
+        batch: Batch = Batch(),
+        **options: Any,
+    ) -> Self:
+        """Initialize one key per chain and thermalize at fixed parameters."""
+        x_key, key = jax.random.split(key)
+        if n_draws <= 0 or thermal_steps < 0 or discard_steps < 0:
+            raise ValueError("require positive n_draws and nonnegative step counts")
+        if x is None:
+            n_chains = 1024 if n_chains is None else n_chains
+            if n_chains <= 0:
+                raise ValueError("n_chains must be positive")
+            x = sector.random(n_chains, key=x_key)
+        else:
+            if n_chains is not None:
+                raise ValueError("provide either n_chains or x")
+            x = jnp.asarray(x, dtype=jnp.int32)
+            if not len(x) or x.shape[1:] != sector.shape:
+                raise ValueError(f"expected x of shape (n_chains, {sector.shape[0]})")
+        key = jax.random.split(key, len(x))
+        options.setdefault("proposal", sector)
+        sampler = cls(x=x, key=key, n_draws=n_draws, discard_steps=discard_steps, **options)
+        if thermal_steps:
+            sampler.x, sampler.key, *_ = sampler.step(
+                state, n_draws=0, discard_steps=thermal_steps, forward=batch.forward
             )
-        return chain
+        return sampler
 
-    def draw(
-        self,
-        params: Any,
-        model: Any,
-        sector: Any,
-        chain: ChainState,
-        *,
-        alpha: float,
-        timer: Timer | None = None,
-    ) -> tuple[ChainState, np.ndarray, dict[str, float]]:
-        """Draw observations and advance all chains."""
-        if chain.x.shape[0] != self.n_chains:
-            raise ValueError("chain state size must equal n_chains")
-
-        timer = Timer(timing=False) if timer is None else timer
-        samples = np.empty(
-            (self.n_samples, *chain.x.shape[1:]),
-            dtype=np.uint64,
-        )
-        accepted = 0
-        proposed = 0
-        offset = 0
-
-        while offset < self.n_samples:
-            take = min(self.n_chains, self.n_samples - offset)
-            key, subkey = jax.random.split(chain.key)
-            seed = int(jax.random.bits(subkey, (), dtype=jnp.uint32))
-            rng = np.random.default_rng(seed)
-            pick = (
-                np.arange(self.n_chains, dtype=np.int64)
-                if take == self.n_chains
-                else rng.choice(self.n_chains, size=take, replace=False)
-            )
-            chain = replace(chain, key=key)
-            samples[offset : offset + take] = chain.x[pick]
-            offset += take
-
-            chain, info = self.step(
-                params,
-                model,
-                sector,
-                chain,
-                alpha=alpha,
-                timer=timer,
-            )
-            accepted += info["accepted"]
-            proposed += info["proposed"]
-
-            for _ in range(self.discard_steps - 1):
-                chain, info = self.step(
-                    params,
-                    model,
-                    sector,
-                    chain,
-                    alpha=alpha,
-                    timer=timer,
-                )
-                accepted += info["accepted"]
-                proposed += info["proposed"]
-
-        rec = {
-            "acceptance_rate": float(accepted / proposed if proposed else 0.0),
-        }
-        return chain, samples, rec
-
+    @jax.jit(static_argnames=("n_draws", "discard_steps", "forward"))
     def step(
         self,
-        params: Any,
-        model: Any,
-        sector: Any,
-        chain: ChainState,
+        state: VState,
         *,
-        alpha: float,
-        timer: Timer | None = None,
-    ) -> tuple[ChainState, dict[str, int]]:
-        """Make one Metropolis transition."""
-        timer = Timer(timing=False) if timer is None else timer
-        dtype = precision.real("calc", host=True)
-        n_chain = chain.x.shape[0]
-        rank = (
-            tuple(sorted(self.rank.items()))
-            if isinstance(self.rank, Mapping)
-            else self.rank
-        )
-        ranks, rank_prob, splits, split_prob = rank_table(
-            sector.norb,
-            sector.n_alpha,
-            sector.n_beta,
-            rank,
-        )
+        n_draws: int,
+        discard_steps: int,
+        forward: int | None,
+    ) -> tuple:
+        """Return new chains and [draw, chain] samples without mutating the sampler."""
+        is_ham = isinstance(self, HamSampler)
+        logpsi, n_forward = state.evaluate(self.x, size=forward)
 
-        key, subkey = jax.random.split(chain.key)
-        seed = int(jax.random.bits(subkey, (), dtype=jnp.uint32))
-        rng = np.random.default_rng(seed)
+        def transition(carry: tuple, _: None) -> tuple:
+            key, x, logpsi, n_forward = carry
+            proposal = self.proposal.propose(key, x)
+            key, y = proposal[:2]
 
-        if ranks.size == 0:
-            return replace(chain, key=key), {"accepted": 0, "proposed": 0}
+            active = jnp.any(y != x, axis=-1)
+            logpsi_y, n_evaluated = state.evaluate(y, size=forward, mask=active)
+            delta = logpsi_y.real - logpsi.real
+            if is_ham:
+                log_ratio = jnp.where(self.alpha == 0, 0, self.alpha * delta)
+            else:
+                log_ratio = 2 * delta + proposal[2]
 
-        with timer("sample"):
-            valid = np.full(
-                sector.nword,
-                np.iinfo(np.uint64).max,
-                dtype=np.uint64,
-            )
-            if sector.norb & 63:
-                valid[-1] = (
-                    np.uint64(1) << np.uint64(sector.norb & 63)
-                ) - np.uint64(1)
-
-            rank_index = rng.choice(ranks.size, size=n_chain, p=rank_prob)
-            total = ranks[rank_index]
-            rank_a = np.empty(n_chain, dtype=np.int32)
-            for i in range(ranks.size):
-                row = np.flatnonzero(rank_index == i)
-                rank_a[row] = rng.choice(
-                    splits[i], size=row.size, p=split_prob[i]
+            keys = jax.vmap(lambda k: jax.random.split(k, 4 if is_ham else 3), out_axes=1)(key)
+            key, accept_key, sample_key = keys[:3]
+            u = jax.vmap(
+                lambda k: jax.random.uniform(
+                    k, (), dtype=log_ratio.dtype, minval=jnp.finfo(log_ratio.dtype).tiny
                 )
+            )(accept_key)
+            accept = active & (jnp.log(u) < log_ratio)
+            x_next = jnp.where(accept[:, None], y, x)
+            logpsi_next = jnp.where(accept, logpsi_y, logpsi)
+            carry = key, x_next, logpsi_next, n_forward + n_evaluated
 
-            proposal = chain.x.copy()
-            for spin, count, n_elec in (
-                (0, rank_a, sector.n_alpha),
-                (1, total - rank_a, sector.n_beta),
-            ):
-                words = chain.x[:, spin]
-                virtual = (~words) & valid
-                hole = sample_orbitals(words, count, n_elec, rng)
-                part = sample_orbitals(
-                    virtual,
-                    count,
-                    sector.norb - n_elec,
-                    rng,
-                )
-                for orbital in (hole, part):
-                    row, col = np.nonzero(orbital >= 0)
-                    orb = orbital[row, col]
-                    np.bitwise_xor.at(
-                        proposal[:, spin],
-                        (row, orb >> 6),
-                        np.uint64(1) << ((orb & 63).astype(np.uint64)),
-                    )
+            if is_ham:
+                take = active & jax.vmap(jax.random.bernoulli)(keys[3])
+                sample = jnp.where(take[:, None], y, x), jnp.where(take, logpsi_y, logpsi)
+            else:
+                sample = x_next, logpsi_next
+            return carry, ((*sample, sample_key), accept.sum())
 
-        with timer("unique"):
-            unique, first, inverse = sector.unique(
-                np.concatenate((chain.x, proposal), axis=0)
-            )
-        with timer("reduce"):
-            known = first < n_chain
-            logabs = np.empty(unique.shape[0], dtype=dtype)
-            logabs[known] = chain.logabs[first[known]]
-            unknown = ~known
-        if unknown.any():
-            with timer("forward", n=np.count_nonzero(unknown)):
-                value = batch.apply(model.logabs, params, unique[unknown])
-                logabs[unknown] = precision.host(
-                    value,
-                    "calc",
-                    "real",
-                ).reshape(-1)
+        carry = self.key, self.x, logpsi, n_forward
+        if discard_steps:
+            carry, _ = jax.lax.scan(transition, carry, None, length=discard_steps)
+        carry, (samples, accepted) = jax.lax.scan(transition, carry, None, length=n_draws)
+        key, x, _, n_forward = carry
+        sampling = {"n_accept": accepted.sum(), "n_forward": n_forward}
+        return x, key, samples, sampling
 
-        with timer("sample"):
-            new_logabs = logabs[inverse[n_chain:]]
-            log_accept = dtype(alpha) * (new_logabs - chain.logabs)
-            accept = np.log(rng.random(n_chain)) < np.minimum(
-                dtype(0.0), log_accept
-            )
-            accepted = int(np.count_nonzero(accept))
-            proposal[~accept] = chain.x[~accept]
-            new_logabs[~accept] = chain.logabs[~accept]
-
-        return (
-            ChainState(key=key, x=proposal, logabs=new_logabs),
-            {"accepted": accepted, "proposed": n_chain},
+    def measure(
+        self, state: VState, ops: Mapping[str, Operator], *, batch: Batch = Batch()
+    ) -> tuple:
+        """Measure consecutive draws at fixed parameters, then update persistent chains."""
+        n_chains = len(self.x)
+        n_samples = n_chains * self.n_draws
+        x_next, next_key, samples, sampling = self.step(
+            state,
+            n_draws=self.n_draws,
+            discard_steps=self.discard_steps,
+            forward=batch.forward,
         )
+        x, logpsi, key = (a.reshape(n_samples, *a.shape[2:]) for a in samples)
+        sampling.update(n_chains=n_chains, n_draws=self.n_draws, n_samples=n_samples)
+
+        ham = self.proposal if isinstance(self, HamSampler) else None
+        energy = ops.get("energy", ham)
+        unique = dict.fromkeys(ops.values())
+        if ham is not None:
+            unique[ham] = None
+        actions = {}
+        for stream_id, op in enumerate(unique, 1):
+            actions[op], moments, n_forward = op.contract(
+                state,
+                x,
+                logpsi,
+                batch=batch,
+                key=key,
+                stream_id=0 if op is energy else stream_id,
+                alpha=self.alpha if op is ham else None,
+            )
+            sampling["n_forward"] += n_forward
+            if op is ham:
+                ham_moments = moments
+
+        if ham is None:
+            logr = 2 * logpsi.real
+        else:
+            sampling["alpha"] = self.alpha
+            logr, self.alpha = self.log_density(logpsi.real, *ham_moments)
+
+        self.x, self.key = x_next, next_key
+        return x, logpsi, logr, {name: actions[op] for name, op in ops.items()}, sampling
+
+
+@tree.register(
+    dynamic=("proposal", "x", "key", "alpha"),
+    static=("n_draws", "discard_steps", "adaptive"),
+)
+@dataclass(slots=True, eq=False, kw_only=True)
+class HamSampler(MCSampler):
+    """Tempered Hamiltonian proposals with symmetric recycling.
+
+    The chain samples d(x) |ψ(x)|**alpha. Each measurement chooses either
+    endpoint of the proposed edge with equal probability, independently of
+    the Metropolis decision.
+    """
+
+    checkpoint_fields = ("x", "key", "alpha")
+
+    alpha: jax.Array
+    adaptive: bool
+
+    @classmethod
+    def init(
+        cls,
+        ham: Hamiltonian,
+        state: VState,
+        *,
+        alpha: float | None = None,
+        discard_steps: int = 16,
+        **kwargs: Any,
+    ) -> Self:
+        """Start at alpha=2 for adaptive tempering, otherwise keep the supplied exponent."""
+        if alpha is not None and not 0 <= alpha <= 2:
+            raise ValueError("alpha must be in [0, 2]")
+        return super(HamSampler, cls).init(
+            ham.sector,
+            state,
+            proposal=ham,
+            discard_steps=discard_steps,
+            adaptive=alpha is None,
+            alpha=jnp.asarray(2.0 if alpha is None else alpha, dtype=jnp.result_type(float)),
+            **kwargs,
+        )
+
+    @jax.jit
+    def log_density(
+        self, logabs: jax.Array, d: jax.Array, logm: jax.Array
+    ) -> tuple[jax.Array, jax.Array]:
+        """Return the current mixture log density and the next tempering exponent."""
+        alpha = self.alpha
+        logd = jnp.log(d)
+        tempered = jnp.where(alpha == 0, 0, alpha * logabs)
+        logr = jnp.logaddexp(logd + tempered, logm) - jnp.log(2.0)
+        if not self.adaptive:
+            return logr, alpha
+
+        logw_adapt = logd - logr
+        logz2 = logsumexp(logw_adapt + 2 * logabs)
+        radius = jnp.log(jnp.asarray(2, dtype=alpha.dtype))
+
+        def bisect(_: jax.Array, bounds: tuple) -> tuple:
+            low, high = bounds
+            mid = 0.5 * (low + high)
+            distance = (
+                logsumexp(logw_adapt + mid * logabs)
+                + logsumexp(logw_adapt + (4 - mid) * logabs)
+                - 2 * logz2
+            )
+            outside = distance > radius
+            return jnp.where(outside, mid, low), jnp.where(outside, high, mid)
+
+        _, alpha_target = jax.lax.fori_loop(
+            0, 32, bisect, (jnp.zeros_like(alpha), jnp.full_like(alpha, 2))
+        )
+        # At alpha=0, zero amplitudes contribute to Z0 but not positive moments.
+        distance = logsumexp(logw_adapt) + logsumexp(logw_adapt + 4 * logabs) - 2 * logz2
+        alpha_target = jnp.where(distance <= radius, 0, alpha_target)
+        alpha_new = jnp.where(alpha_target >= alpha, alpha_target, 0.5 * (alpha + alpha_target))
+        # A draw with zero sampled norm carries no tempering information.
+        return logr, jnp.where(logz2 == -jnp.inf, alpha, alpha_new)

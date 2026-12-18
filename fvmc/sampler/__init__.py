@@ -1,10 +1,5 @@
-from .base import ChainState, sample_slater
-from .ham import HamSampler
-from .mcmc import MCSampler
+from .base import Sampler
+from .exact import ExactSampler
+from .mcmc import HamSampler, MCSampler
 
-__all__ = (
-    "ChainState",
-    "HamSampler",
-    "MCSampler",
-    "sample_slater",
-)
+__all__ = ("ExactSampler", "HamSampler", "MCSampler", "Sampler")

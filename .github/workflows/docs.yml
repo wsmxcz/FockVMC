@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "examples/*.py"
       - "zensical.toml"
       - "pyproject.toml"
       - ".github/workflows/docs.yml"

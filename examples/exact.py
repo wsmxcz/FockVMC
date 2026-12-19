@@ -1,34 +1,37 @@
 import jax
+import numpy as np
 import optax
-from pyscf import gto, scf
+from scipy.sparse.linalg import eigsh
 
 from fvmc import VMC, VState
-from fvmc.model import Backflow
-from fvmc.operator import Coulomb
+from fvmc.hilbert import SpinSector
+from fvmc.lattice import grid
+from fvmc.model import Jastrow
+from fvmc.operator import SpinHamiltonian
 from fvmc.optimizer import minsr
 from fvmc.sampler import ExactSampler
 
 jax.config.update("jax_enable_x64", True)
 
-# Use RHF orbitals for stretched H2.
-mol = gto.M(
-    atom="H 0 0 0; H 0 0 2.00",
-    basis="cc-pvdz",
-    unit="Angstrom",
-    verbose=0,
-)
-ham = Coulomb.pyscf(scf.RHF(mol).run())
-sector = ham.sector
+ring = grid(10, pbc=True)
+sector = SpinSector(ring.n_sites)
 
-# Sum over all determinants in the fixed particle sector.
+# Convert Pauli operators to spin operators (S = sigma / 2).
+exchange = np.zeros((len(ring.bond), 3, 3))
+exchange[:, 2, 2] = -4
+field = np.tile([-2.0, 0.0, 0.0], (ring.n_sites, 1))
+ham = SpinHamiltonian(sector, ring.bond, j=exchange, field=field)
+
+model = Jastrow(dtype=float)
+path = "runs/exact/jastrow"
+
 x = sector.enumerate()
-model = Backflow(sector)
 state = VState.init(model, x, key=jax.random.key(0))
 sampler = ExactSampler(x)
 
-optimizer = optax.chain(
-    minsr(mu=0),
-    optax.scale_by_learning_rate(3.0e-2),
-)
+optimizer = optax.chain(minsr(), optax.scale_by_learning_rate(0.03))
 vmc = VMC.init(state, ham, sampler, optimizer)
-vmc.run(500, path="runs/exact", every=50)
+vmc.run(1000, path=path)
+
+energy = eigsh(ham.matrix(x), k=1, which="SA", return_eigenvectors=False)[0]
+print("Exact ground-state energy per site:", energy / ring.n_sites)

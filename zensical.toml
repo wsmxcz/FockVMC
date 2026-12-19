@@ -5,6 +5,7 @@ extra_css = ["assets/site.css"]
 repo_url = "https://github.com/wsmxcz/FockVMC"
 extra_javascript = [
     "assets/mathjax.js",
+    "assets/benchmarks.js",
     "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js",
 ]
 nav = [
@@ -19,6 +20,7 @@ nav = [
         { "Electronic Hamiltonians" = "theory/electronic-hamiltonians.md" },
     ] },
     { "Examples" = [
+        { "Overview" = "examples/index.md" },
         { "Exact Summation" = "examples/exact-summation.md" },
         { "Heisenberg Model" = "examples/heisenberg-model.md" },
         { "Fermi–Hubbard Model" = "examples/fermi-hubbard-model.md" },
@@ -47,3 +49,7 @@ generic = true
 
 [project.markdown_extensions.md_in_html]
 [project.markdown_extensions.attr_list]
+
+[project.markdown_extensions.pymdownx.snippets]
+base_path = ["examples"]
+check_paths = true

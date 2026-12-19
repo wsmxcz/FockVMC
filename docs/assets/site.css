@@ -1,5 +1,13 @@
 .md-typeset { --md-typeset-a-color: #275d91; }
 .md-typeset h1, .md-typeset h2 { letter-spacing: -.025em; }
+.md-typeset :is(sub, sup) {
+  position: relative;
+  vertical-align: baseline;
+  font-size: .72em;
+  line-height: 0;
+}
+.md-typeset sub { bottom: -.22em; }
+.md-typeset sup { top: -.53em; }
 .md-typeset table td { overflow-wrap: anywhere; }
 .md-typeset mjx-container[display="true"] { overflow-x: auto; padding-block: .2em; }
 
@@ -63,4 +71,143 @@
   }
   .front h1 + p { margin: 1rem auto 1.2rem; }
   .front img { width: min(78%, 16rem); margin: auto; }
+}
+
+.md-typeset .benchmark {
+  --ink: #1d3249;
+  --rule: #dfe6ec;
+  --blue: #1766ab;
+  --orange: #c85125;
+  --green: #00816e;
+  --reference: #637489;
+  width: 100%;
+  margin: 1.4rem 0;
+  padding: .4rem 0 .8rem;
+  border-block: 1px solid var(--rule);
+  color: var(--ink);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.benchmark img { width: 49%; height: auto; }
+.md-typeset .benchmark figcaption {
+  max-width: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .15rem 1rem;
+  margin: 0 0 .8rem;
+  font-size: .72rem;
+  font-weight: 500;
+  font-style: normal;
+}
+.benchmark button {
+  display: inline-flex;
+  align-items: center;
+  gap: .36rem;
+  padding: .3rem 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.benchmark button[hidden] { display: none; }
+.benchmark button:hover { color: var(--blue); }
+.benchmark figcaption > span { --series: var(--blue); }
+.benchmark figcaption > span:nth-child(2) { --series: var(--orange); }
+.benchmark figcaption > span:nth-child(3) { --series: var(--green); }
+.benchmark figcaption > span.reference { --series: var(--reference); }
+.benchmark figcaption > span::before {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: .36rem;
+}
+.benchmark figcaption > span::before,
+.benchmark .series::before {
+  content: "";
+  width: .95rem;
+  border-top: 3px solid var(--series);
+  border-radius: 2px;
+}
+.benchmark .reference::before { border-top-style: dashed; }
+.benchmark .series[aria-pressed="false"] { opacity: .43; }
+.benchmark .actions {
+  display: flex;
+  margin-left: auto;
+  gap: .7rem;
+  font-size: .65rem;
+  color: #475e73;
+}
+.benchmark .noise::before {
+  content: "";
+  width: 26px;
+  height: 15px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 7.5px center, white 5px, transparent 5.6px) #aab7c4;
+}
+.benchmark .noise[aria-pressed="true"]::before {
+  background-position: 11px 0;
+  background-color: var(--blue);
+}
+.benchmark .plot { position: relative; }
+.benchmark .metric + .metric { margin-top: .75rem; }
+.benchmark .metric header {
+  display: flex;
+  align-items: baseline;
+  gap: .4rem;
+  font-weight: 600;
+  font-size: .82rem;
+  letter-spacing: -.015em;
+}
+.benchmark .metric small {
+  color: #536980;
+  font-size: .7rem;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.benchmark var { font-style: italic; }
+.benchmark small:has(sub + sup) {
+  display: inline-grid;
+  align-items: baseline;
+}
+.benchmark small :is(sub, sup) {
+  margin: 0;
+  padding: 0;
+}
+.benchmark small:has(sub + sup) :is(sub, sup) { grid-area: 1 / 2; }
+.benchmark output {
+  display: flex;
+  margin-left: auto;
+  gap: .75rem;
+  font-size: .7rem;
+  font-weight: 500;
+}
+.benchmark .cursor {
+  position: absolute;
+  pointer-events: none;
+  border-left: 1px dashed #6b8197;
+  top: 10px;
+  bottom: 10px;
+}
+.benchmark .metric:last-child .cursor { bottom: 50px; }
+.benchmark .cursor span {
+  position: absolute;
+  bottom: -22px;
+  transform: translateX(-50%);
+  background: #253e57;
+  color: white;
+  font-size: 12px;
+  line-height: 19px;
+  padding: 0 6px;
+  border-radius: 3px;
+}
+@container (max-width: 510px) {
+  .benchmark img { width: 100%; }
+  .md-typeset .benchmark figcaption {
+    gap: .1rem .6rem;
+    font-size: .67rem;
+  }
+  .benchmark .series::before { width: .6rem; }
+  .benchmark .metric header { flex-wrap: wrap; row-gap: 0; }
+  .benchmark output { width: 100%; min-height: 1.1rem; font-size: .66rem; }
 }

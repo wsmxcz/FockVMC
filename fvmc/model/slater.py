@@ -213,13 +213,24 @@ class Slater(Model):
         if matrix is None and len(self.coeff) == 1:
             phase = (proj * phase)[:, 0]
             return logabs[:, 0] + jnp.log(jnp.where(phase == 0, 1, phase).astype(dtype))
-        return jsp.special.logsumexp(logabs.astype(dtype), b=proj * phase, axis=1)
+        logpsi = jsp.special.logsumexp(logabs.astype(dtype), b=proj * phase, axis=1)
+        if self.spin is not None:
+            na, nb = self.sector.n_fermions
+            if 2 * self.spin > abs(na - nb):
+                # Only singly occupied sites carry spin. Enforce exact projection zeros.
+                up, down = jnp.split(self.sector.occ(x), 2, axis=1)
+                logpsi = jnp.where((up ^ down).sum(axis=1) >= 2 * self.spin, logpsi, -jnp.inf)
+        return logpsi
 
 
 class Backflow(Slater):
-    """Configuration-dependent orbitals Phi = T n, optionally factorizing T."""
+    """Orbital MLP on occupations with an elementwise hidden activation.
+
+    With activation=None, merge the bias-free linear factors for evaluation.
+    """
 
     width: int | tuple[int, ...] = (256,)
+    activation: Callable | None = None
 
     def setup(self) -> None:
         super().setup()
@@ -234,7 +245,7 @@ class Backflow(Slater):
 
     @nn.compact
     def factors(self, seed: jax.Array | None = None) -> tuple[jax.Array, ...]:
-        """Initialize the constant occupation mode along the first hidden coordinate."""
+        """Store each affine bias in the last column of its factor."""
         if self.is_initializing() and seed is None:
             modes = self.sector.reference()[0]
             if self.is_hole:
@@ -245,18 +256,25 @@ class Backflow(Slater):
         def initialize(key: jax.Array, i: int) -> jax.Array:
             n_in, n_out = self.sizes[i : i + 2]
             value = jax.random.normal(key, (n_out, n_in), self.param_dtype)
-            if i == len(self.sizes) - 2:
-                value *= self.init_scale * (self.sizes[0] / n_in) ** 0.5
-                target = seed
+            output = i == len(self.sizes) - 2
+            if self.activation is not None:
+                value *= self.init_scale if output else n_in**-0.5
+                value = jnp.pad(value, ((0, 0), (0, 1)))
+                if output and seed is not None:
+                    value = value.at[:, -1].set(seed.reshape(-1))
             else:
-                value = value.at[0].set(0) * n_in**-0.5
-                target = jnp.eye(1, n_out, dtype=self.param_dtype)
-
-            if target is not None:
-                if i == 0:
-                    value += target.reshape(-1, 1) / self.n_rows
+                # Fixed occupation sum carries the reference through the first channel.
+                if output:
+                    value *= self.init_scale * (self.sizes[0] / n_in) ** 0.5
+                    target = seed
                 else:
-                    value = value.at[:, 0].add(target.reshape(-1))
+                    value = value.at[0].set(0) * n_in**-0.5
+                    target = jnp.eye(1, n_out, dtype=self.param_dtype)
+                if target is not None:
+                    if i == 0:
+                        value += target.reshape(-1, 1) / self.n_rows
+                    else:
+                        value = value.at[:, 0].add(target.reshape(-1))
             return value.view(jnp.result_type(float)).reshape(value.shape + self.components)
 
         factors = []
@@ -277,14 +295,19 @@ class Backflow(Slater):
         return occ.at[jnp.arange(len(x))[:, None], idx].add(1 - 2 * self.is_hole)
 
     def orbitals(self, x: jax.Array, seed: jax.Array | None = None) -> jax.Array:
-        """Merge linear factors once, then apply the kernel to all occupations."""
         factors = tuple(a.astype(self.dtype) for a in self.factors(seed))
-        kernel = factors[0]
-        for factor in factors[1:]:
-            kernel = factor @ kernel
-
-        orbital = self.occupations(x, kernel.dtype) @ kernel.T
-        return orbital.reshape((len(x), 1) + self.orbital_shape)
+        h = self.occupations(x, self.dtype)
+        if self.activation is None:
+            kernel = factors[0]
+            for factor in factors[1:]:
+                kernel = factor @ kernel
+            h = h @ kernel.T
+        else:
+            for i, factor in enumerate(factors):
+                if i:
+                    h = self.activation(h)
+                h = h @ factor[:, :-1].T + factor[:, -1]
+        return h.reshape((len(x), 1) + self.orbital_shape)
 
     def linearize(
         self,
@@ -300,44 +323,48 @@ class Backflow(Slater):
         n_coords = self.n_coords
         target = np.promote_types(dtype, np.complex64) if n_coords == 2 else dtype
         module = self.bind({"params": params})
-        factors = module.factors()
-        kernel = factors[0]
-        prefixes = []
-        for factor in factors[1:]:
-            prefixes.append(kernel)
-            kernel = factor @ kernel
-        occ = module.occupations(x, dtype)
+        factors = tuple(a.astype(target) for a in module.factors())
+        layers = []
+        h = module.occupations(x, target)
+        for i, factor in enumerate(factors):
+            pullback = None
+            if self.activation is not None:
+                if i:
+                    h, pullback = jax.vjp(self.activation, h)
+                h = jnp.pad(h, ((0, 0), (0, 1)), constant_values=1)
+            layers.append((i, h, factor, pullback))
+            h = h @ factor.T
 
         def coordinates(orbital: jax.Array, x: jax.Array) -> jax.Array:
-            value = module(x, orbital=orbital[:, None])
+            value = module(x, orbital=orbital.reshape((len(x), 1) + module.orbital_shape))
             return jnp.stack((jnp.sum(value.real), jnp.sum(value.imag)))[:n_coords]
 
-        def derivative(occ: jax.Array, x: jax.Array) -> jax.Array:
-            orbital = (occ @ kernel.T).reshape((len(x),) + module.orbital_shape)
-            adjoint = jax.jacrev(coordinates)(orbital, x).swapaxes(0, 1)
-            return adjoint.astype(target).reshape(len(x), n_coords, -1)
-
-        adj, _ = batch.apply(derivative, occ, x, size=backward)
-        adj *= sqrtw.astype(dtype)[:, None, None]
-        factors, prefixes = jax.tree.map(lambda a: a.astype(target), (factors, prefixes))
-
-        def jvp(tangent: Any) -> jax.Array:
-            delta = tuple(tangent[f"T{i}"] for i in range(len(factors)))
-            if n_coords == 2:
-                delta = tuple(jax.lax.complex(a[..., 0], a[..., 1]) for a in delta)
-            delta = tuple(a.astype(target) for a in delta)
-            change = delta[0]
-            for factor, direction, prefix in zip(factors[1:], delta[1:], prefixes):
-                change = direction @ prefix + factor @ change
-            return jnp.einsum("ncf,nf->nc", adj, occ @ change.T).real.reshape(-1)
-
+        adjoint, _ = batch.apply(
+            lambda orbital, x: jax.jacrev(coordinates)(orbital, x).swapaxes(0, 1),
+            h,
+            x,
+            size=backward,
+        )
+        adjoint *= sqrtw.astype(dtype)[:, None, None]
         gram = jnp.zeros((len(x), n_coords, len(x), n_coords), dtype=dtype)
-        adjoint = adj
-        for i in reversed(range(len(factors))):
-            features = occ @ prefixes[i - 1].T if i else occ
+        terms = {}
+        for i, h, factor, pullback in reversed(layers):
+            terms[f"T{i}"] = h, adjoint
+            overlap = h @ h.conj().T
             tangent = jnp.einsum("nci,mdi->ncmd", adjoint, adjoint.conj())
-            overlap = features @ features.conj().T
             gram += (tangent * overlap[:, None, :, None]).real
             if i:
-                adjoint = adjoint @ factors[i]
+                adjoint = adjoint @ factor
+                if pullback is not None:
+                    (adjoint,) = jax.vmap(pullback, in_axes=1, out_axes=1)(adjoint[..., :-1])
+
+        def jvp(tangent: Any) -> jax.Array:
+            result = 0
+            for name, (h, a) in terms.items():
+                delta = tangent[name]
+                if n_coords == 2:
+                    delta = jax.lax.complex(delta[..., 0], delta[..., 1])
+                result += jnp.einsum("nci,ni->nc", a, h @ delta.astype(target).T).real
+            return result.reshape(-1)
+
         return gram.reshape((len(x) * n_coords,) * 2), jvp

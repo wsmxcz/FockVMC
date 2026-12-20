@@ -27,134 +27,138 @@ class Slater(Model):
     spin: float | None = None  # Target total spin, or None to omit SU(2) projection.
 
     def setup(self) -> None:
+        self.is_complex = self.n_coords == 2
+        self.param_dtype = jnp.result_type(complex if self.is_complex else float)
         n_modes = self.sector.n_modes
-        n_fermions = np.asarray(self.sector.n_fermions, dtype=np.int32)
-        n_comp = len(n_fermions)
+        counts = np.asarray(self.sector.n_fermions, dtype=np.int32)
+        n_comp = len(counts)
         n_sites = n_modes // n_comp
-        self.is_hole = 2 * n_fermions.sum() > n_modes if self.use_holes is None else self.use_holes
-        counts = n_sites - n_fermions if self.is_hole else n_fermions
-        self.n_rows = int(counts.sum())
         self.n_sites = n_sites
-        self.component = np.repeat(np.arange(n_comp, dtype=np.int32), counts)
+        self.is_hole = 2 * counts.sum() > n_modes if self.use_holes is None else self.use_holes
+        if self.is_hole:
+            counts = n_sites - counts
+        self.n_rows = int(counts.sum())
+        component = np.repeat(np.arange(n_comp, dtype=np.int32), counts)
 
-        perm = np.arange(n_sites, dtype=np.int32)[None]
-        # Compose the supplied projector terms into one physical action.
-        coeff = np.ones(1)
-        matrix = np.eye(n_comp)[None]
+        # Compose only the spatial and internal actions present in the projection.
         terms = self.symmetry
+        self.min_single = 0
         if self.spin is not None:
             terms += (Symmetry.spin(self.sector, self.spin),)
+            if 2 * self.spin > abs(counts[0] - counts[1]):
+                self.min_single = 2 * self.spin
+
+        spatial = any(term.perm is not None for term in terms)
+        perm = np.arange(n_sites, dtype=np.int32)[None] if spatial else None
+        coeff = np.ones(1)
+        matrix = np.eye(n_comp)[None]
         for term in terms:
-            if term.perm is None:
-                perm = np.repeat(perm, len(term.coeff), axis=0)
-            else:
+            if term.perm is not None:
                 perm = term.perm[:, perm].transpose(1, 0, 2).reshape(-1, n_sites)
+            elif spatial:
+                perm = np.repeat(perm, len(term.coeff), axis=0)
             if term.matrix is None:
                 matrix = np.repeat(matrix, len(term.coeff), axis=0)
             else:
                 matrix = (matrix[:, None] @ term.matrix).reshape(-1, n_comp, n_comp)
             coeff = np.kron(coeff, term.coeff)
-        if (np.iscomplexobj(coeff) or np.iscomplexobj(matrix)) and self.n_coords == 1:
+        if (np.iscomplexobj(coeff) or np.iscomplexobj(matrix)) and not self.is_complex:
             raise ValueError("complex projectors require a complex dtype")
 
-        # Transform the projection to complementary determinants.
-        if self.is_hole:
-            if n_comp % 2:
+        keep = coeff != 0
+        coeff, matrix = coeff[keep], matrix[keep]
+        if spatial:
+            perm, image = np.unique(perm[keep], axis=0, return_inverse=True)
+        if self.is_hole and self.symmetry:
+            if spatial and n_comp % 2:
                 i, j = np.triu_indices(n_sites, 1)
-                coeff *= 1 - 2 * ((perm[:, i] > perm[:, j]).sum(axis=1) & 1)
+                parity = (perm[:, i] > perm[:, j]).sum(axis=1) & 1
+                coeff *= 1 - 2 * parity[image]
             coeff = coeff * np.linalg.det(matrix) ** n_sites
             matrix = matrix.conj()
 
-        keep = coeff != 0
-        coeff, perm, matrix = coeff[keep], perm[keep], matrix[keep]
         groups, channel = connected_components(np.any(matrix != 0, axis=0), directed=False)
-        is_mixed = groups < n_comp
-        if is_mixed and self.sector.charge is not None:
+        self.mixed = groups < n_comp
+        self.n_inputs = groups * n_sites
+        self.site_offset = component * n_sites if self.mixed else 0
+        self.input_offset = (channel[component] - component) * n_sites if self.mixed else 0
+        if self.mixed and self.sector.charge is not None:
             q = np.asarray(self.sector.charge).reshape(n_comp, n_sites, -1)
             mod = np.asarray(self.sector.mod)
-            for a in range(n_comp):
-                for b in range(a + 1, n_comp):
-                    if channel[a] != channel[b]:
-                        continue
-                    delta = q[a] - q[b]
-                    delta[:, mod > 0] %= mod[mod > 0]
-                    if np.any(delta != delta[:1]):
-                        raise ValueError(
-                            "mixed components require site-independent charge differences"
-                        )
+            delta = q - q[np.unique(channel, return_index=True)[1][channel]]
+            delta[..., mod > 0] %= mod[mod > 0]
+            if np.any(delta != delta[:, :1]):
+                raise ValueError("mixed components require site-independent charge differences")
 
-        # Repeated internal terms share the same spatial orbital image.
-        perm, image = np.unique(perm, axis=0, return_inverse=True)
-        if not is_mixed:
-            # Diagonal internal rotations contribute one scalar per determinant.
+        # Combine diagonal rotations before evaluating distinct spatial images.
+        if not self.mixed:
             coeff = coeff * np.prod(np.diagonal(matrix, axis1=1, axis2=2) ** counts, axis=1)
-            weights = np.zeros(len(perm), dtype=coeff.dtype)
-            np.add.at(weights, image, coeff)
-            perm, coeff = perm[weights != 0], weights[weights != 0]
-        self.perm = perm
-        self.image = image.astype(np.int32) if is_mixed else None
-        self.channel = channel.astype(np.int32)
+        self.image = slice(None)
+        self.column_map = None
+        if spatial:
+            if not self.mixed:
+                weights = np.zeros(len(perm), dtype=coeff.dtype)
+                np.add.at(weights, image, coeff)
+                perm, coeff = perm[weights != 0], weights[weights != 0]
+            elif len(perm) > 1:
+                self.image = image.astype(np.int32)
+            offsets = np.arange(1 if self.mixed else n_comp, dtype=np.int32) * n_sites
+            columns = perm[:, None, :] + offsets[:, None]
+            self.column_map = columns.reshape(len(perm), offsets.size * n_sites)
+        elif not self.mixed:
+            coeff = coeff.sum(keepdims=True)
+        self.n_images = len(perm) if spatial else 1
 
-        block = int(np.argmax(counts))
-        self.schur = bool(
-            is_mixed and n_comp == 2 and np.all(counts > 0) and np.all(matrix[:, block, block] != 0)
-        )
-        if self.schur:
-            self.block = block
-            self.core = int(counts[block])
-            self.rows = np.concatenate(
-                (
-                    np.flatnonzero(self.component == block),
-                    np.flatnonzero(self.component != block),
-                )
-            ).astype(np.int32)
+        self.rows = slice(None)
+        self.schur = None
+        self.matrix = None
+        i = int(np.argmax(counts))
+        if (
+            self.mixed
+            and n_comp == 2
+            and np.all((counts > 0) & (counts < n_sites))
+            and np.all(matrix[:, i, i] != 0)
+        ):
+            # Move the larger block first on both axes, preserving determinant parity.
+            j = 1 - i
+            a, b = int(counts[i]), int(counts[j])
+            if i:
+                self.rows = np.roll(np.arange(self.n_rows, dtype=np.int32), a)
+            rank = min(b, n_sites - a)
+            self.schur = (a, b, rank)
+            u = matrix[:, i, i]
+            coeff = coeff * u ** (a - b)
+            if rank < b and self.symmetry:
+                coeff *= np.linalg.det(matrix) ** (b - rank)
+            direct = u * matrix[:, j, j]
+            cross = matrix[:, i, j] * matrix[:, j, i]
+            self.direct = jnp.asarray(direct, self.param_dtype)[:, None, None]
+            self.cross = jnp.asarray(cross, self.param_dtype)[:, None, None]
+        elif self.mixed:
+            matrix = matrix[:, component, component[:, None]]
+            self.matrix = jnp.asarray(matrix, self.param_dtype)
+
+        self.reduced = self.schur is not None and self.n_rows > n_sites
         self.coeff = jnp.asarray(coeff)
-        self.matrix = jnp.asarray(matrix, dtype=self.dtype) if is_mixed else None
-
-        self.orbital_shape = (self.n_rows, n_sites if is_mixed else n_modes)
-        self.components = (2,) if self.n_coords == 2 else ()
-        self.param_dtype = jnp.result_type(complex if self.components else float)
-
-    def initial_orbitals(self, reference: tuple[ArrayLike, ...]) -> jax.Array:
-        """Occupied columns [sites, particles] in component order."""
-        blocks = []
-        for c, n in zip(reference, self.sector.n_fermions, strict=True):
-            if jnp.iscomplexobj(c) and not self.components:
-                raise ValueError("complex references require a complex model")
-            c = jnp.asarray(c, dtype=self.param_dtype)
-            if c.shape != (self.n_sites, n):
-                raise ValueError(f"expected orbital shape {(self.n_sites, n)}")
-            if self.is_hole:
-                c = jnp.linalg.qr(c, mode="complete")[0][:, n:].conj()
-            blocks.append(c.T)
-        if self.matrix is not None:
-            return jnp.concatenate(blocks)
-        return jsp.linalg.block_diag(*blocks)
+        self.orbital_shape = (self.n_rows, n_sites if self.mixed else n_modes)
 
     @nn.compact
-    def orbitals(self, x: jax.Array, seed: jax.Array | None = None) -> jax.Array:
-        """Return orbital fields in physical mode order for each spatial image."""
+    def orbitals(self, mode: jax.Array, seed: jax.Array | None = None) -> jax.Array:
+        """Return the shared orbital matrix in physical mode order."""
         shape = self.orbital_shape
-        n_cols = shape[1]
-        orbital = self.param(
-            "orbital",
-            lambda key: (
-                (
-                    self.init_scale * jax.random.normal(key, shape, self.param_dtype)
-                    + (0 if seed is None else seed)
-                )
-                .view(jnp.result_type(float))
-                .reshape(shape + self.components)
-            ),
-        )
-        if self.components:
-            orbital = jax.lax.complex(orbital[..., 0], orbital[..., 1])
-        orbital = orbital.astype(self.dtype)
 
-        orbital = orbital.reshape(self.n_rows, n_cols // self.n_sites, self.n_sites)
-        orbital = jnp.take(orbital, self.perm, axis=-1)
-        orbital = orbital.transpose(2, 0, 1, 3).reshape(len(self.perm), self.n_rows, n_cols)
-        return jnp.broadcast_to(orbital, (len(x),) + orbital.shape)
+        def initialize(key):
+            value = self.init_scale * jax.random.normal(key, shape, self.param_dtype)
+            if seed is not None:
+                value += seed
+            if self.is_complex:
+                return value.view(value.real.dtype).reshape(*shape, 2)
+            return value
+
+        orbital = self.param("orbital", initialize)
+        if self.is_complex:
+            orbital = jax.lax.complex(orbital[..., 0], orbital[..., 1])
+        return orbital.astype(self.dtype)
 
     def __call__(
         self,
@@ -164,150 +168,190 @@ class Slater(Model):
         orbital: jax.Array | None = None,
     ) -> jax.Array:
         """Evaluate projected determinants. Pass reference only to model.init."""
-        if orbital is None:
-            seed = None
-            if self.is_initializing() and reference is not None:
-                seed = self.initial_orbitals(reference)
-            orbital = self.orbitals(x, seed)
         mode = self.sector.vir(x) if self.is_hole else x
-        matrix = self.matrix
+        if orbital is not None:
+            return self.determinant(mode, orbital)
+
+        seed = None
+        if reference is not None and self.is_initializing():
+            blocks = []
+            for c, n in zip(reference, self.sector.n_fermions, strict=True):
+                if jnp.iscomplexobj(c) and not self.is_complex:
+                    raise ValueError("complex references require a complex model")
+                c = jnp.asarray(c, dtype=self.param_dtype)
+                if c.shape != (self.n_sites, n):
+                    raise ValueError(f"expected orbital shape {(self.n_sites, n)}")
+                if self.is_hole:
+                    c = jnp.linalg.qr(c, mode="complete")[0][:, n:].conj()
+                blocks.append(c.T)
+            seed = jnp.concatenate(blocks) if self.mixed else jsp.linalg.block_diag(*blocks)
+        return self.determinant(mode, self.orbitals(mode, seed))
+
+    def determinant(self, mode: jax.Array, orbital: jax.Array) -> jax.Array:
+        """Evaluate the projected log amplitude in particle or complementary mode order."""
         proj = self.coeff[None]
         if self.is_hole:
-            n_occ = sum(self.sector.n_fermions)
-            exponent = jnp.sum(x, axis=-1) - n_occ * (n_occ - 1) // 2
+            n = self.n_rows
+            exponent = n * (2 * self.sector.n_modes - n - 1) // 2 - mode.sum(axis=-1)
             proj *= (1 - 2 * (exponent & 1))[:, None]
 
-        if matrix is None:
-            full = jnp.take_along_axis(orbital, mode[:, None, None, :], axis=-1)
-        else:
-            component, base = jnp.divmod(mode, self.n_sites)
-            image = self.image
-            spatial = jnp.take_along_axis(orbital, base[:, None, None, :], axis=-1)
-            if self.schur:
-                core = self.core
-                ordered = spatial[:, :, self.rows][:, :, :, self.rows]
-                a, b = ordered[..., :core, :core], ordered[..., :core, core:]
-                c, d = ordered[..., core:, :core], ordered[..., core:, core:]
-                # Reuse the pivoted LU factors for the determinant and Schur complement.
-                lu, pivot = jsp.linalg.lu_factor(a)
-                diag = jnp.diagonal(lu, axis1=-2, axis2=-1)
-                parity = 1 - 2 * (jnp.sum(pivot != jnp.arange(core), axis=-1) & 1)
-                phase = parity * jnp.prod(jnp.sign(diag), axis=-1)
-                logabs = jnp.sum(jnp.log(jnp.abs(diag)), axis=-1)
+        sites = mode - self.site_offset
+        if self.reduced or self.min_single:
+            rows = jnp.arange(len(mode))[:, None]
+            counts = jnp.zeros((len(mode), self.n_sites), jnp.int32)
+            single = counts.at[rows, sites].add(1) == 1
 
-                i, j = self.block, 1 - self.block
-                u = matrix[:, i, i]
-                power = 2 * core - self.n_rows
-                proj = proj * phase[:, image] * jnp.sign(u) ** power
-                logfactor = logabs[:, image] + power * jnp.log(jnp.abs(u))
-                correction = c @ jsp.linalg.lu_solve((lu, pivot), b)
-                full = (u * matrix[:, j, j])[:, None, None] * d[:, image]
-                full -= (matrix[:, i, j] * matrix[:, j, i])[:, None, None] * correction[:, image]
+        sites = sites[:, self.rows]
+        columns = sites[:, None]
+        if orbital.ndim == 2:
+            orbital = orbital[None, None]
+            if self.column_map is not None:
+                columns = jnp.asarray(self.column_map)[:, sites].swapaxes(0, 1)
+
+        logfactor = 0
+        if self.schur is None:
+            full = jnp.take_along_axis(orbital, columns[..., None, :], axis=-1)
+            if self.matrix is not None:
+                full = full[:, self.image] * self.matrix
+        else:
+            n, m, rank = self.schur
+            orbital = orbital[:, :, self.rows]
+            major, minor = columns[..., :n], columns[..., n:]
+            left = jnp.take_along_axis(orbital, major[..., None, :], axis=-1)
+            d = jnp.take_along_axis(orbital[:, :, n:], minor[..., None, :], axis=-1)
+            if self.reduced:
+                # Shared sites give unit columns of D⁻¹CA⁻¹B. Drop matching rows and columns.
+                _, keep = jax.lax.top_k(single[rows, sites[:, n:]], rank)
+                minor = jnp.take_along_axis(minor, keep[:, None, :], axis=-1)
+            b = jnp.take_along_axis(orbital[:, :, :n], minor[..., None, :], axis=-1)
+
+            # Flatten batch axes so solve and slogdet share each LU factorization.
+            batch = left.shape[:2]
+            left = left.reshape(-1, self.n_rows, n)
+            a, c = left[:, :n], left[:, n:]
+            sign, logfactor = jnp.linalg.slogdet(a)
+            correction = c @ jnp.linalg.solve(a, b.reshape(-1, n, rank))
+            if self.reduced:
+                d = d.reshape(-1, m, m)
+                phase, logabs = jnp.linalg.slogdet(d)
+                sign *= phase
+                logfactor += logabs
+                correction = jnp.linalg.solve(d, correction).reshape(*batch, m, rank)
+                correction = jnp.take_along_axis(correction, keep[:, None, :, None], axis=-2)
+                direct = jnp.eye(rank, dtype=orbital.dtype)
             else:
-                coeff = jnp.take(matrix, component, axis=1).transpose(1, 0, 2, 3)
-                full = spatial[:, image] * coeff[..., self.component].swapaxes(-1, -2)
+                correction = correction.reshape(*batch, m, m)
+                direct = d[:, self.image]
+
+            proj *= sign.reshape(batch)[:, self.image]
+            logfactor = logfactor.reshape(batch)[:, self.image]
+            full = self.direct * direct - self.cross * correction[:, self.image]
+
         phase, logabs = jnp.linalg.slogdet(full)
-        if self.schur:
-            logabs += logfactor
+        phase *= proj
+        logabs += logfactor
         dtype = jnp.result_type(complex)
-        if matrix is None and len(self.coeff) == 1:
-            phase = (proj * phase)[:, 0]
-            return logabs[:, 0] + jnp.log(jnp.where(phase == 0, 1, phase).astype(dtype))
-        logpsi = jsp.special.logsumexp(logabs.astype(dtype), b=proj * phase, axis=1)
-        if self.spin is not None:
-            na, nb = self.sector.n_fermions
-            if 2 * self.spin > abs(na - nb):
-                # Only singly occupied sites carry spin. Enforce exact projection zeros.
-                up, down = jnp.split(self.sector.occ(x), 2, axis=1)
-                logpsi = jnp.where((up ^ down).sum(axis=1) >= 2 * self.spin, logpsi, -jnp.inf)
+        if not self.mixed and len(self.coeff) == 1:
+            return logabs[:, 0] + jnp.log(phase[:, 0].astype(dtype))
+        if not self.is_complex:
+            value, sign = jsp.special.logsumexp(logabs, b=phase, axis=1, return_sign=True)
+            logpsi = jax.lax.complex(value, jnp.where(sign < 0, np.pi, 0).astype(value.dtype))
+        else:
+            logpsi = jsp.special.logsumexp(logabs.astype(dtype), b=phase, axis=1)
+        if self.min_single:
+            # Only singly occupied sites carry spin.
+            logpsi = jnp.where(single.sum(axis=1) >= self.min_single, logpsi, -jnp.inf)
         return logpsi
 
 
 class Backflow(Slater):
     """Orbital MLP on occupations with an elementwise hidden activation.
 
+    The network runs in dtype. Parameters and determinants use JAX's default precision.
     With activation=None, merge the bias-free linear factors for evaluation.
     """
 
     width: int | tuple[int, ...] = (256,)
     activation: Callable | None = None
 
-    def setup(self) -> None:
-        super().setup()
-        if len(self.perm) != 1:
-            raise ValueError("Backflow supports internal projection only")
-        self.input_idx = (self.channel[:, None] * self.n_sites + np.arange(self.n_sites)).reshape(
-            -1
-        )
-        self.input_offset = self.is_hole * np.bincount(self.input_idx)
-        width = (self.width,) if isinstance(self.width, int) else self.width
-        self.sizes = (len(self.input_offset), *width, int(np.prod(self.orbital_shape)))
-
     @nn.compact
-    def factors(self, seed: jax.Array | None = None) -> tuple[jax.Array, ...]:
-        """Store each affine bias in the last column of its factor."""
-        if self.is_initializing() and seed is None:
+    def orbitals(
+        self,
+        mode: jax.Array,
+        seed: jax.Array | None = None,
+        *,
+        tangent_dtype: DTypeLike | None = None,
+    ) -> jax.Array | tuple[jax.Array, list]:
+        """Map occupied modes to orbital fields. MinSR also records layer inputs and pullbacks."""
+        if self.n_images != 1:
+            raise ValueError("Backflow supports internal projection only")
+        width = (self.width,) if isinstance(self.width, int) else self.width
+        sizes = (self.n_inputs, *width, int(np.prod(self.orbital_shape)))
+        linear = self.activation is None
+        record = tangent_dtype is not None
+        rows = jnp.arange(len(mode))[:, None]
+        counts = jnp.zeros((len(mode), self.n_inputs), jnp.int32)
+        h = counts.at[rows, mode + self.input_offset].add(1).astype(self.dtype)
+
+        if seed is None and self.is_initializing():
             modes = self.sector.reference()[0]
             if self.is_hole:
                 modes = np.setdiff1d(np.arange(self.sector.n_modes), modes)
             n_cols = self.orbital_shape[1]
-            seed = jnp.eye(n_cols, dtype=self.param_dtype)[modes % n_cols]
+            seed = jax.nn.one_hot(modes % n_cols, n_cols, dtype=self.param_dtype)
 
         def initialize(key: jax.Array, i: int) -> jax.Array:
-            n_in, n_out = self.sizes[i : i + 2]
+            n_in, n_out = sizes[i : i + 2]
             value = jax.random.normal(key, (n_out, n_in), self.param_dtype)
-            output = i == len(self.sizes) - 2
-            if self.activation is not None:
+            output = i == len(sizes) - 2
+            if not linear:
                 value *= self.init_scale if output else n_in**-0.5
-                value = jnp.pad(value, ((0, 0), (0, 1)))
-                if output and seed is not None:
-                    value = value.at[:, -1].set(seed.reshape(-1))
-            else:
-                # Fixed occupation sum carries the reference through the first channel.
-                if output:
-                    value *= self.init_scale * (self.sizes[0] / n_in) ** 0.5
-                    target = seed
-                else:
-                    value = value.at[0].set(0) * n_in**-0.5
-                    target = jnp.eye(1, n_out, dtype=self.param_dtype)
-                if target is not None:
-                    if i == 0:
-                        value += target.reshape(-1, 1) / self.n_rows
+                bias = seed if output and seed is not None else jnp.zeros(n_out, value.dtype)
+                value = jnp.column_stack((value, bias.ravel()))
+            elif output:
+                value *= self.init_scale * (self.n_inputs / n_in) ** 0.5
+                if seed is not None:
+                    if i:
+                        value = value.at[:, 0].add(seed.ravel())
                     else:
-                        value = value.at[:, 0].add(target.reshape(-1))
-            return value.view(jnp.result_type(float)).reshape(value.shape + self.components)
-
-        factors = []
-        for i in range(len(self.sizes) - 1):
-            factor = self.param(f"T{i}", initialize, i)
-            if self.components:
-                factor = jax.lax.complex(factor[..., 0], factor[..., 1])
-            factors.append(factor)
-        return tuple(factors)
-
-    def occupations(self, x: jax.Array, dtype: DTypeLike) -> jax.Array:
-        """Accumulate particle or hole counts in the projected input channels."""
-        occ = jnp.broadcast_to(
-            jnp.asarray(self.input_offset, dtype=dtype),
-            (len(x), len(self.input_offset)),
-        )
-        idx = jnp.asarray(self.input_idx)[x]
-        return occ.at[jnp.arange(len(x))[:, None], idx].add(1 - 2 * self.is_hole)
-
-    def orbitals(self, x: jax.Array, seed: jax.Array | None = None) -> jax.Array:
-        factors = tuple(a.astype(self.dtype) for a in self.factors(seed))
-        h = self.occupations(x, self.dtype)
-        if self.activation is None:
-            kernel = factors[0]
-            for factor in factors[1:]:
-                kernel = factor @ kernel
-            h = h @ kernel.T
-        else:
-            for i, factor in enumerate(factors):
+                        value += seed.reshape(-1, 1) / self.n_rows
+            else:
+                # The fixed occupation sum carries the reference through the first channel.
+                value *= n_in**-0.5
+                value = value.at[0].set(1 / self.n_rows if i == 0 else 0)
                 if i:
+                    value = value.at[0, 0].set(1)
+            if self.is_complex:
+                return value.view(value.real.dtype).reshape(*value.shape, 2)
+            return value
+
+        layers = []
+        kernel = None
+        for i in range(len(sizes) - 1):
+            weight = self.param(f"T{i}", initialize, i)
+            if self.is_complex:
+                weight = jax.lax.complex(weight[..., 0], weight[..., 1])
+            weight = weight.astype(self.dtype)
+            if linear and not record:
+                kernel = weight if kernel is None else weight @ kernel
+                continue
+
+            pullback = None
+            if i and not linear:
+                if record:
+                    h, pullback = jax.vjp(self.activation, h)
+                else:
                     h = self.activation(h)
-                h = h @ factor[:, :-1].T + factor[:, -1]
-        return h.reshape((len(x), 1) + self.orbital_shape)
+            if record:
+                layers.append((i, h.astype(tangent_dtype), weight, pullback))
+            h = h @ weight.T if linear else h @ weight[:, :-1].T + weight[:, -1]
+
+        if kernel is not None:
+            h = h @ kernel.T
+        h = h.astype(self.param_dtype)
+        if record:
+            return h, layers
+        return h.reshape((len(mode), 1) + self.orbital_shape)
 
     def linearize(
         self,
@@ -321,42 +365,38 @@ class Backflow(Slater):
         """Sum exact layer Grams from forward features and orbital adjoints."""
         dtype = jnp.result_type(dtype or float)
         n_coords = self.n_coords
-        target = np.promote_types(dtype, np.complex64) if n_coords == 2 else dtype
+        linear = self.activation is None
+        target = jnp.promote_types(dtype, jnp.complex64) if n_coords == 2 else dtype
         module = self.bind({"params": params})
-        factors = tuple(a.astype(target) for a in module.factors())
-        layers = []
-        h = module.occupations(x, target)
-        for i, factor in enumerate(factors):
-            pullback = None
-            if self.activation is not None:
-                if i:
-                    h, pullback = jax.vjp(self.activation, h)
-                h = jnp.pad(h, ((0, 0), (0, 1)), constant_values=1)
-            layers.append((i, h, factor, pullback))
-            h = h @ factor.T
+        mode = self.sector.vir(x) if module.is_hole else x
+        h, layers = module.orbitals(mode, tangent_dtype=target)
 
-        def coordinates(orbital: jax.Array, x: jax.Array) -> jax.Array:
-            value = module(x, orbital=orbital.reshape((len(x), 1) + module.orbital_shape))
-            return jnp.stack((jnp.sum(value.real), jnp.sum(value.imag)))[:n_coords]
+        def logabs(orbital: jax.Array, mode: jax.Array) -> jax.Array:
+            value = module.determinant(mode, orbital.reshape((len(mode), 1) + module.orbital_shape))
+            return value.sum().real
 
-        adjoint, _ = batch.apply(
-            lambda orbital, x: jax.jacrev(coordinates)(orbital, x).swapaxes(0, 1),
-            h,
-            x,
-            size=backward,
-        )
-        adjoint *= sqrtw.astype(dtype)[:, None, None]
+        adjoint, _ = batch.apply(jax.grad(logabs), h, mode, size=backward)
+        # The log determinant is holomorphic in the orbital entries away from nodes.
+        adjoint = adjoint[:, None] if n_coords == 1 else jnp.stack((adjoint, -1j * adjoint), axis=1)
+        adjoint = adjoint.astype(self.dtype)
+        scale = sqrtw.astype(dtype)[:, None, None]
+        n = len(x) * n_coords
         gram = jnp.zeros((len(x), n_coords, len(x), n_coords), dtype=dtype)
         terms = {}
-        for i, h, factor, pullback in reversed(layers):
-            terms[f"T{i}"] = h, adjoint
+        for i, h, weight, pullback in reversed(layers):
             overlap = h @ h.conj().T
-            tangent = jnp.einsum("nci,mdi->ncmd", adjoint, adjoint.conj())
-            gram += (tangent * overlap[:, None, :, None]).real
-            if i:
-                adjoint = adjoint @ factor
-                if pullback is not None:
-                    (adjoint,) = jax.vmap(pullback, in_axes=1, out_axes=1)(adjoint[..., :-1])
+            if not linear:
+                overlap += 1  # Bias contribution.
+            weighted = adjoint.astype(target) * scale
+            terms[f"T{i}"] = h, weighted
+            flat = weighted.reshape(n, -1)
+            tangent = flat @ flat.conj().T
+            gram += (tangent.reshape(gram.shape) * overlap[:, None, :, None]).real
+            if pullback is not None:
+                adjoint = adjoint @ weight[:, :-1]
+                (adjoint,) = jax.vmap(pullback, in_axes=1, out_axes=1)(adjoint)
+            elif i:
+                adjoint = adjoint @ weight
 
         def jvp(tangent: Any) -> jax.Array:
             result = 0
@@ -364,7 +404,9 @@ class Backflow(Slater):
                 delta = tangent[name]
                 if n_coords == 2:
                     delta = jax.lax.complex(delta[..., 0], delta[..., 1])
-                result += jnp.einsum("nci,ni->nc", a, h @ delta.astype(target).T).real
+                delta = delta.astype(target)
+                dh = h @ delta.T if linear else h @ delta[:, :-1].T + delta[:, -1]
+                result += jnp.einsum("nci,ni->nc", a, dh).real
             return result.reshape(-1)
 
-        return gram.reshape((len(x) * n_coords,) * 2), jvp
+        return gram.reshape(n, n), jvp

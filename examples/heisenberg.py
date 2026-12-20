@@ -26,14 +26,14 @@ bond = np.vstack((lattice.bond, diagonals))
 exchange = np.repeat([j1, j2], [len(lattice.bond), len(diagonals)])
 ham = SpinHamiltonian(sector, bond, exchange)
 
-# Alternate the two Néel configurations across 1024 chains.
+# Alternate the two Néel configurations across 4096 chains.
 sublattice = lattice.coords.sum(axis=1) % 2 == 0
 neel = sublattice.astype(np.int32)
-x = np.tile([1 - neel, neel], (512, 1))
+x = np.tile([1 - neel, neel], (2048, 1))
 
 # Encode the Marshall sign in the visible RBM biases.
 chain_key, init_key = jax.random.split(jax.random.key(0))
-model = RBM(alpha=2)
+model = RBM(alpha=2, dtype=jnp.complex64)
 state = VState.init(model, x, key=init_key)
 visible = state.params["visible"]
 state.params["visible"] = visible.at[sublattice, 1].set(-0.5 * jnp.pi)

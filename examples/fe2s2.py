@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import optax
 
@@ -26,8 +27,8 @@ down = np.delete(orbitals, np.s_[2:7], axis=1)
 ca, cb = suhf(ham, up, down, spin=spin)
 
 sample_key, init_key, chain_key = jax.random.split(jax.random.key(0), 3)
-model = Backflow(sector, width=(256,), activation=jax.nn.silu, spin=spin, use_holes=True)
-x = slater_sample(sector, ca, cb, n_samples=1024, key=sample_key, spin=spin)
+model = Backflow(sector, width=(256,), activation=jax.nn.silu, spin=spin, dtype=jnp.float32)
+x = slater_sample(sector, ca, cb, n_samples=4096, key=sample_key, spin=spin)
 state = VState.init(model, x, key=init_key, reference=(ca, cb))
 sampler = HamSampler.init(ham, state, key=chain_key, x=x, thermal_steps=1024)
 

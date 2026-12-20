@@ -23,7 +23,7 @@ For the RBM calculation, replace the model and output path.
 ```python
 from fvmc.model import RBM
 
-model = RBM(alpha=2, dtype=float)
+model = RBM(alpha=2, dtype=jnp.float32)
 path = "runs/exact/rbm"
 ```
 

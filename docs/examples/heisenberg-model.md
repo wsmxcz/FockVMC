@@ -28,7 +28,7 @@ share the same initial state.
 <figure class="benchmark">
   <figcaption><span><var>J</var><sub>2</sub>/<var>J</var><sub>1</sub> = 0</span><span><var>J</var><sub>2</sub>/<var>J</var><sub>1</sub> = 0.5</span></figcaption>
   <img src="../assets/figures/heisenberg.svg" alt="Frustration increases the remaining energy error.">
-  <img src="../assets/figures/heisenberg-variance.svg" alt="The frustrated run has a higher variance and a late spike.">
+  <img src="../assets/figures/heisenberg-variance.svg" alt="The frustrated run retains a higher energy variance.">
 </figure>
 
 With diagonal exchange, the Marshall sign is no longer guaranteed to

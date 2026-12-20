@@ -14,11 +14,11 @@ into a notebook at the repository root.
 | Setting | Value |
 |:--|:--|
 | Exact summation | All 1,024 Ising configurations |
-| Monte Carlo sampling | 1,024 chains · one sample per chain per update |
+| Monte Carlo sampling | 4,096 chains · one sample per chain per update |
 | Optimization | MinSR · 1,000 updates · learning rate 0.03 |
 | Fermionic wave function | Backflow · one hidden layer of 256 units · SiLU |
 | Random seed | 0 |
-| Precision | 64-bit |
+| Model dtype | `jnp.float32` · `jnp.complex64` for the Heisenberg RBM |
 | GPU | NVIDIA GeForce RTX 5070 · 12 GB |
 | Backend | JAX 0.11.1 · CUDA |
 

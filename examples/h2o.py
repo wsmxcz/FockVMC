@@ -1,4 +1,5 @@
 import jax
+import jax.numpy as jnp
 import numpy as np
 import optax
 from pyscf import gto, scf
@@ -29,9 +30,9 @@ ham = Coulomb.pyscf(mf, sector=sector)
 
 # Start all chains from the closed-shell RHF determinant.
 occ = np.eye(mf.mo_occ.size)[:, mf.mo_occ > 0]
-x = sector.reference(1024)
+x = sector.reference(4096)
 init_key, chain_key = jax.random.split(jax.random.key(0))
-model = Backflow(sector, width=(256,), activation=jax.nn.silu, spin=0)
+model = Backflow(sector, width=(256,), activation=jax.nn.silu, spin=0, dtype=jnp.float32)
 state = VState.init(model, x, key=init_key, reference=(occ, occ))
 sampler = HamSampler.init(ham, state, key=chain_key, x=x, discard_steps=16)
 path = "runs/h2o/ham"

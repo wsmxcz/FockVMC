@@ -29,11 +29,11 @@ path = "runs/h2o/mc"
 
 <figure class="benchmark">
   <figcaption><span>MCSampler</span><span>HamSampler</span></figcaption>
-  <img src="../assets/figures/h2o.svg" alt="The MCSampler energy error spikes near update 250.">
+  <img src="../assets/figures/h2o.svg" alt="The HamSampler energy approaches the full CI reference more closely.">
   <img src="../assets/figures/h2o-acceptance.svg" alt="HamSampler accepts more moves throughout optimization.">
 </figure>
 
-With `MCSampler`, the chains initially accept very few moves. Around
-update 250, the energy error spikes and stays high even as acceptance
-rises. With `HamSampler`, the chains move more often from the outset
-and the energy approaches the full CI reference.
+With `MCSampler`, most proposals are rejected. The energy decreases
+but levels off above the full CI reference. `HamSampler` accepts more
+moves and recovers more of the correlation energy in the same number
+of updates.

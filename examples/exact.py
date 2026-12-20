@@ -1,4 +1,5 @@
 import jax
+import jax.numpy as jnp
 import numpy as np
 import optax
 from scipy.sparse.linalg import eigsh
@@ -22,7 +23,7 @@ exchange[:, 2, 2] = -4
 field = np.tile([-2.0, 0.0, 0.0], (ring.n_sites, 1))
 ham = SpinHamiltonian(sector, ring.bond, j=exchange, field=field)
 
-model = Jastrow(dtype=float)
+model = Jastrow(dtype=jnp.float32)
 path = "runs/exact/jastrow"
 
 x = sector.enumerate()

@@ -9,8 +9,7 @@ or the particle counts.
 
 Start from opposite local moments on the two iron centers. Use the same
 `spin` for the projected Hartree–Fock reference, the initial samples and
-the Backflow wave function. With `use_holes=True`, the determinants
-describe ten holes in forty spin orbitals.
+the Backflow wave function.
 
 ```python title="examples/fe2s2.py"
 --8<-- "fe2s2.py"
@@ -48,9 +47,10 @@ Hold the optimized parameters fixed and estimate each energy over
 <figure class="benchmark">
   <figcaption><span>FockVMC</span><span class="reference">GPU-FCI</span></figcaption>
   <img src="../assets/figures/fe2s2.svg" alt="Both spin ladders rise with S. The largest gap difference occurs at S = 5.">
-  <img src="../assets/figures/fe2s2-error.svg" alt="The error is about 2 mHa for S = 0 through 4 and smaller for S = 5.">
+  <img src="../assets/figures/fe2s2-error.svg" alt="The energy estimate for S = 5 agrees with FCI within one standard error.">
 </figure>
 
-The energy errors largely cancel in the gaps through \(S=4\).
-At \(S=5\), the energy is closer to FCI than the singlet energy is,
-so FockVMC underestimates the gap.
+For \(S=0\) through \(4\), the energy errors partly cancel in the
+gaps. The \(S=5\) energy agrees with FCI within one Monte Carlo standard
+error. The singlet energy is higher than its FCI reference, so the
+\(S=5\) gap is underestimated.

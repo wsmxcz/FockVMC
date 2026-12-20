@@ -14,7 +14,12 @@ from .base import Model
 
 
 class Jastrow(Model):
-    """Jastrow wavefunction with linear and pair terms in s = 2n − 1."""
+    """Linear and pair correlations in the variables `2n - 1`.
+
+    For site variables, use the input levels directly. For fermions, pass
+    `sector` to convert occupied indices to a binary occupation vector.
+    The default `dtype` is the JAX complex type.
+    """
 
     sector: FermionSector | None = None
     dtype: DTypeLike = field(default_factory=lambda: jnp.result_type(complex), kw_only=True)

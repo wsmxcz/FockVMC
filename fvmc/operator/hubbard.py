@@ -16,7 +16,15 @@ from .base import Hamiltonian
 @tree.register(dynamic=("sector", "bond", "src", "dst", "hop", "u", "v", "mu"))
 @dataclass(init=False, slots=True, eq=False, repr=False)
 class Hubbard(Hamiltonian):
-    """Component-preserving hopping with on-site and intersite density interactions."""
+    """Fermion hopping and density interactions on a graph.
+
+    Each bond `(i, j)` contributes hopping from j to i with amplitude `-t`
+    and its Hermitian conjugate. Scalar `u` couples distinct components at
+    one site, `v` couples densities across a bond and `mu` enters as `-mu * n`.
+
+    For C components, the broadcast shapes are `(n_bonds, C)` for `t`,
+    `(n_sites, C, C)` for `u`, `(n_bonds, C, C)` for `v` and `(n_sites, C)` for `mu`.
+    """
 
     sector: FermionSector
     bond: jax.Array

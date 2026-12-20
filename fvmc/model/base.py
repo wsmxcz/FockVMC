@@ -14,7 +14,7 @@ from ..utils import batch
 
 
 class Model(nn.Module):
-    """Log wavefunction in canonical configuration order with real parameters."""
+    """Base class for log amplitudes with real trainable parameters."""
 
     dtype: DTypeLike = field(default_factory=lambda: jnp.result_type(float), kw_only=True)
 
@@ -40,10 +40,11 @@ class Model(nn.Module):
         backward: int | None = None,
         dtype: DTypeLike | None = None,
     ) -> tuple[jax.Array, Callable[[Any], jax.Array]]:
-        """Return G = J J.T and jvp(v) = J v in weighted, uncentered real coordinates.
+        """Return the Gram matrix `J @ J.T` and a function that maps `v` to `J @ v`.
 
-        Each sample contributes the derivatives of log|ψ| and, for complex
-        models, arg ψ. Multiply both rows by sqrtw before forming the Gram matrix.
+        Each configuration contributes the derivatives of the log magnitude
+        and, for a complex model, the phase. The rows of `J` are weighted by
+        `sqrtw` and left uncentered.
         """
         dtype = jnp.result_type(dtype or float)
         n_coords = self.n_coords

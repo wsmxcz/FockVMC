@@ -19,7 +19,11 @@ from .base import Model
 @tree.register(dynamic=("perm", "coeff", "matrix"))
 @dataclass(frozen=True, slots=True, eq=False)
 class Symmetry:
-    """Weighted spatial permutations and internal rotations."""
+    """A weighted sum of spatial permutations or internal rotations.
+
+    `perm[g, i]` gives the source site for site `i` under operation `g`.
+    `coeff[g]` weights that operation and `matrix[g]` acts on internal components.
+    """
 
     perm: np.ndarray | jax.Array | None  # perm[g, i] = g⁻¹i
     coeff: np.ndarray | jax.Array
@@ -34,7 +38,13 @@ class Symmetry:
         rotation: ArrayLike | None = None,
         coeff: ArrayLike | None = None,
     ) -> Symmetry:
-        """Periodic Bravais translations and a supplied little point group."""
+        """Project onto a momentum of a periodic Bravais lattice.
+
+        `momentum` gives integer reciprocal mesh indices along the axes of
+        `shape` and defaults to zero. Optional integer matrices `rotation` must
+        preserve the momentum modulo a reciprocal lattice vector. Supply one
+        weight in `coeff` per rotation.
+        """
         size = np.asarray(shape, dtype=np.int32)
         dim = len(size)
         if size.ndim != 1 or not dim or np.any(size <= 0):
@@ -88,7 +98,10 @@ class Symmetry:
 
     @classmethod
     def spin(cls, sector: FermionSector, spin: float | None = None) -> Symmetry:
-        """Exact SU(2) projector in a fixed two-component spin sector."""
+        """Project onto total spin S in a sector with fixed spin populations.
+
+        By default S is the absolute value of the spin projection along z.
+        """
         if len(sector.n_fermions) != 2:
             raise ValueError("spin projection requires two spin blocks")
         na, nb = sector.n_fermions
@@ -114,7 +127,11 @@ class Symmetry:
 
 
 class Projected(Model):
-    """Commuting spatial projectors preserving the seed physical sector."""
+    """Apply commuting spatial projectors in `symmetry` to a seed `model`.
+
+    Each permutation preserves `sector`. For fermions, sorting the transformed
+    modes contributes the permutation sign.
+    """
 
     model: Model
     sector: Any

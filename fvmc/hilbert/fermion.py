@@ -23,10 +23,13 @@ if TYPE_CHECKING:
 )
 @dataclass(frozen=True, slots=True, eq=False)
 class FermionSector:
-    """Fermions with fixed particle counts in contiguous component blocks.
+    """Divide `n_modes` into equal contiguous blocks with particle counts `n_fermions`.
 
-    Each row lists occupied mode indices in increasing order. Optional additive
-    charges further restrict the basis to the specified target.
+    Each row lists occupied mode indices in increasing order. For additional
+    conserved charges, supply `charge` of shape `(n_modes, d)` and vectors
+    `target` and `mod` of length `d`. Each occupied-mode charge sum must
+    equal its target exactly for modulus zero, or modulo the given integer
+    for modulus two or greater.
     """
 
     n_modes: int
@@ -272,7 +275,7 @@ class FermionSector:
 
     @jax.jit
     def occ(self, x: jax.Array) -> jax.Array:
-        """Return the Boolean occupation mask with shape [..., n_modes]."""
+        """Return a Boolean occupation mask of shape `(..., n_modes)`."""
         shape = x.shape[:-1]
         x = x.reshape((prod(shape), self.shape[0]))
         idx = jnp.arange(prod(shape), dtype=jnp.int32)[:, None]
@@ -316,10 +319,11 @@ class FermionSector:
 
     @jax.jit
     def excite(self, x: jax.Array, pos: jax.Array, orb: jax.Array) -> tuple[jax.Array, jax.Array]:
-        """Return sorted occupations and the fermionic sign for one or two replacements.
+        """Replace one or two occupied modes and return the sorted row and fermionic sign.
 
-        pos indexes occupied slots, orb indexes modes. In mixed batches a single
-        replacement ends with (n_occupied, n_modes), beyond all physical indices.
+        `pos` indexes slots in the occupied list and `orb` gives the new mode indices.
+        In a batch mixing singles and doubles, pad a single with the pair
+        `(n_occupied, n_modes)`.
         """
         n_occ = self.shape[0]
         k = pos.shape[-1]
@@ -375,7 +379,12 @@ class FermionSector:
 
     @jax.jit
     def propose(self, key: jax.Array, x: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
-        """Return the next key, a sector-preserving proposal and the reverse-to-forward log ratio."""
+        """Propose moves that preserve particle counts and charges.
+
+        Pass one random key per row. The result contains the updated keys,
+        proposed configurations and the log ratio of reverse to forward
+        proposal probabilities.
+        """
         key, draw_key = jax.vmap(jax.random.split, out_axes=1)(key)
         if self.charge is not None:
             n_configs, n_occ = x.shape

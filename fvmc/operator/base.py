@@ -26,9 +26,9 @@ class Operator:
     def conns(self, x: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
         """Return replacement positions, new values and coefficients before reordering.
 
-        pos and val have shape [N, K, R] for N configurations, K terms and
-        R replacements. coeff[N, K] vanishes for forbidden transitions.
-        The sector supplies the fermionic sign when applying a replacement.
+        `pos` and `val` have shape `(B, K, R)` for B configurations, K connections
+        and R replacements. `coeff` has shape `(B, K)` and vanishes for forbidden
+        transitions. The sector supplies the fermionic sign.
         """
         raise NotImplementedError
 
@@ -38,7 +38,7 @@ class Operator:
         *,
         size: int | None = Batch().conns,
     ) -> Iterator[tuple[np.ndarray, np.ndarray, np.ndarray]]:
-        """Yield (row, y, coeff) for signed off-diagonal contributions to O[x, y]."""
+        """Yield `(row, y, coeff)` for signed off-diagonal contributions to `O[x, y]`."""
         width = jax.eval_shape(self.conns, basis[:1])[2].shape[1]
         if not width:
             return
@@ -99,11 +99,12 @@ class Operator:
         tuple[jax.Array, jax.Array] | None,
         jax.Array,
     ]:
-        """Apply O to ψ and return the scaled action, proposal moments and forward count.
+        """Return the scaled action, optional proposal moments and forward count.
 
-        value[:, 0] * exp(logscale) gives (Oψ)(x), including at nodes of ψ.
-        With alpha, the moments are sum_y W_xy and log(sum_y W_xy |ψ(y)|**alpha).
-        The forward count includes padding in the last batch of each window.
+        `value[:, 0] * exp(logscale)` gives the action at each configuration.
+        With `alpha`, the moments are the total outgoing proposal weight and
+        the log of the weighted sum of neighboring amplitudes raised in
+        magnitude to `alpha`. The forward count includes padding.
         """
         n_samples = len(x)
         real = state.model.n_coords == 1
@@ -201,7 +202,11 @@ class Hamiltonian(Operator):
 
     @jax.jit
     def propose(self, key: jax.Array, x: jax.Array) -> tuple[jax.Array, jax.Array]:
-        """Draw y with weight W_xy = sum_t |H_xy^(t)|, keeping isolated x fixed."""
+        """Return updated keys and one proposed configuration per row.
+
+        The proposal weight is the sum of absolute term coefficients connecting
+        the two configurations. Isolated configurations stay fixed.
+        """
         key, draw_key = jax.vmap(jax.random.split, out_axes=1)(key)
         pos, val, coeff = self.conns(x)
         if not coeff.shape[1]:

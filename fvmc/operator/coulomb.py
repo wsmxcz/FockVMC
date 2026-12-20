@@ -31,9 +31,13 @@ if TYPE_CHECKING:
 class Coulomb(Hamiltonian):
     """Electronic Hamiltonian with real spatial integrals in PySCF s4 order.
 
-    h[p, q] is the one-electron matrix and eri[pq, rs] stores (pq|rs).
-    eps sets the proposal threshold and the rounding scale for stochastic
-    contractions. Deterministic contractions retain every nonzero coupling.
+    `h[p, q]` is the one-electron matrix, `eri[pq, rs]` stores the integral
+    (pq|rs) and `e0` is a constant energy offset.
+
+    `eps` sets the proposal threshold. During stochastic contraction a coupling
+    of magnitude below `eps` is retained with probability `abs(H_xy) / eps`
+    and rescaled to magnitude `eps`. Deterministic contraction retains all
+    nonzero couplings.
     """
 
     sector: FermionSector
@@ -140,11 +144,11 @@ class Coulomb(Hamiltonian):
         sector: FermionSector | None = None,
         eps: float = 0.0,
     ) -> Self:
-        """Build from real restricted SCF/CAS orbitals or an FCIDUMP file.
+        """Build from a restricted PySCF calculation with real orbitals or an FCIDUMP file.
 
-        CAS integrals include the frozen-core energy. An explicit sector must
-        match the source's orbital space and spin-resolved electron counts.
-        The resulting Hamiltonian owns its arrays and retains no source object.
+        For a complete active space, the energy includes the frozen core.
+        An explicit `sector` uses the same orbital space and spin populations
+        as the source.
         """
         from pyscf import ao2mo
         from pyscf.tools import fcidump

@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/**"
       - "examples/*.py"
+      - "fvmc/**/*.py"
       - "zensical.toml"
       - "pyproject.toml"
       - ".github/workflows/docs.yml"

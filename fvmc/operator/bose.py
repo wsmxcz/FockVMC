@@ -16,7 +16,12 @@ from .base import Hamiltonian
 @tree.register(dynamic=("sector", "bond", "src", "dst", "hop", "u", "v", "mu"))
 @dataclass(init=False, slots=True, eq=False, repr=False)
 class BoseHubbard(Hamiltonian):
-    """Bose–Hubbard hopping and density interactions with a local occupation cutoff."""
+    """Boson hopping with amplitude `-t` and a local occupation cutoff set by the sector.
+
+    Each site contributes `u * n * (n - 1) / 2 - mu * n`. The density coupling
+    `v` acts across bonds. Specify `t` and `v` per bond and `u` and `mu` per
+    site, or use scalars for uniform coefficients.
+    """
 
     sector: BosonSector
     bond: jax.Array

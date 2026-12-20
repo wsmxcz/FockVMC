@@ -15,7 +15,11 @@ from .base import Model
 
 
 class RBM(Model):
-    """Restricted Boltzmann wavefunction with visible spins s = 2n − 1."""
+    """Restricted Boltzmann machine with `alpha` hidden units per visible unit (default 1).
+
+    The input encoding, optional fermion `sector` and complex default
+    `dtype` follow `Jastrow`.
+    """
 
     sector: FermionSector | None = None
     alpha: int = 1  # Hidden units per input mode.

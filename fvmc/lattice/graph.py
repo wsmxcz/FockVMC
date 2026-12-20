@@ -9,7 +9,11 @@ from numpy.typing import ArrayLike
 
 @dataclass(frozen=True, slots=True)
 class Graph:
-    """Finite lattice with site indices, bond endpoints and optional coordinates."""
+    """A lattice of `n_sites` sites numbered from zero.
+
+    Each row of `bond` gives two endpoints. Optional `coords` gives one
+    coordinate vector per site in the same order as the configurations.
+    """
 
     n_sites: int
     bond: np.ndarray

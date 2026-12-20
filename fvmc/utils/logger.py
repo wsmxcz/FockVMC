@@ -13,7 +13,13 @@ if TYPE_CHECKING:
 
 
 class Logger:
-    """JSONL history and scalar convergence plots."""
+    """Store measurement records in `file`, one JSON object per line.
+
+    With `verbose=True`, `keys` selects the observables to print and `every`
+    sets the interval in steps.
+    The file always includes all observables. Setting `resume=k` truncates
+    the file to complete records with step numbers below `k`.
+    """
 
     __slots__ = ("every", "file", "keys", "verbose")
 

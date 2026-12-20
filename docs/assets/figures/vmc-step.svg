@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 172" fill="none" role="img" aria-labelledby="title">
+  <title id="title">One variational Monte Carlo update</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path fill="#365f91" d="M0 0 8 4 0 8Z"/>
+    </marker>
+  </defs>
+  <g stroke="#365f91" stroke-width="1.6" marker-end="url(#arrow)">
+    <path d="M121 86h48"/>
+    <path d="M276 86h48"/>
+    <path d="M434 86h61"/>
+    <path d="M379 63V32"/>
+    <path d="M560 110v34H68v-34"/>
+  </g>
+  <g fill="#202934" font-family="Arial, sans-serif" font-size="19" text-anchor="middle">
+    <text x="68" y="92">State</text>
+    <text x="222" y="92">Sampler</text>
+    <text x="379" y="92">Statistics</text>
+    <text x="560" y="92">Optimizer</text>
+    <g fill="#365f91" font-size="17">
+      <text x="379" y="22">Measurement record</text>
+      <text x="314" y="136">Updated parameters</text>
+    </g>
+  </g>
+</svg>

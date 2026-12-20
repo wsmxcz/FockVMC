@@ -25,7 +25,13 @@ def expect(
     batch: Batch = Batch(),
     step: int = 0,
 ) -> dict[str, Any]:
-    """Measure named observables at the current state."""
+    """Measure `ops` at fixed parameters. A Markov sampler advances its chains.
+
+    Each name in `ops` maps to an entry in `record["obs"]` with the mean
+    (`mean`), variance (`var`) and their Monte Carlo standard errors
+    (`mcse`, `var_mcse`). The record also contains the supplied `step` label,
+    elapsed seconds (`time_step`) and sampling diagnostics (`sampling`).
+    """
     start = perf_counter()
     _, *data = sampler.measure(state, ops, batch=batch)
     record, _, _ = stats.statistics(*data)
@@ -34,7 +40,7 @@ def expect(
 
 @dataclass(slots=True)
 class VMC:
-    """Optimize a variational state with a fixed model and Optax transformation."""
+    """Optimize a variational state and retain the sampler and optimizer state between steps."""
 
     state: VState
     sampler: Sampler
@@ -55,7 +61,11 @@ class VMC:
         ops: Mapping[str, Operator] | None = None,
         batch: Batch = Batch(),
     ) -> Self:
-        """Start a new optimization from the current variational parameters."""
+        """Start at step zero with the supplied state, sampler and Optax transformation.
+
+        The Hamiltonian `ham` is measured as `energy`. Use `ops` to include
+        additional observables by name. Each update replaces `state.params`.
+        """
         if ops and "energy" in ops:
             raise ValueError("'energy' is reserved for the training Hamiltonian")
         return cls(
@@ -93,7 +103,11 @@ class VMC:
         return optax.apply_updates(state.params, updates), opt_state
 
     def step(self) -> dict[str, Any]:
-        """Measure the current state, update parameters and return the pre-update record."""
+        """Measure the current state, update the parameters and increment `n_steps`.
+
+        The returned record has the same fields as `expect`. Its zero-based
+        `step` identifies the parameters used for measurement, before the update.
+        """
         start = perf_counter()
         state = self.state
         x, *data = self.sampler.measure(state, self.ops, batch=self.batch)
@@ -115,7 +129,12 @@ class VMC:
         path: str | Path | None = None,
         every: int = 100,
     ) -> None:
-        """Run updates and optionally log each step with periodic restart points."""
+        """Perform `n_steps` additional updates.
+
+        With a run directory `path`, write each record to `history.jsonl` and
+        save checkpoints at the interval specified by `every`. The run also
+        saves its initial state and the state after the final update.
+        """
         if n_steps < 0:
             raise ValueError("n_steps must be nonnegative")
         if path is not None:

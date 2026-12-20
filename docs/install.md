@@ -1,3 +1,7 @@
+---
+hide: [navigation, toc]
+---
+
 # Install
 
 FockVMC requires **Python 3.12 or later**.

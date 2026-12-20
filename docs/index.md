@@ -11,7 +11,7 @@ hide:
 
 Variational Monte&nbsp;Carlo in discrete Fock&nbsp;spaces with JAX.
 
-[Install](install.md) [API reference](api/index.md)
+[Install](install.md) [Examples](examples/index.md)
 
 </div>
 

@@ -15,7 +15,7 @@ from .utils.batch import apply
 @tree.register(dynamic=("params",), static=("model",))
 @dataclass(slots=True, weakref_slot=True, eq=False)
 class VState:
-    """A variational wavefunction with real parameters and complex log amplitudes."""
+    """A wave function with a fixed model and a trainable parameter tree, `params`."""
 
     model: Model
     params: Any
@@ -25,7 +25,11 @@ class VState:
 
     @classmethod
     def init(cls, model: Model, x: ArrayLike, *, key: jax.Array, **kwargs: Any) -> Self:
-        """Initialize on one canonical configuration, optionally with reference orbitals."""
+        """Use `key` and the first row of `x` to initialize the model parameters.
+
+        Pass model-specific options such as `reference` for Slater orbitals
+        as additional keyword arguments.
+        """
         x = jnp.asarray(x[:1], dtype=jnp.int32)
         return cls(model, model.init(key, x, **kwargs)["params"])
 

@@ -16,7 +16,11 @@ from .base import Hamiltonian, Operator
 @tree.register(dynamic=("sector",), static=("dtype",))
 @dataclass(frozen=True, slots=True)
 class S2(Operator):
-    """Total spin squared S² at fixed spin-up and spin-down particle numbers."""
+    """Total spin squared in a fermion sector with fixed spin populations.
+
+    A state of definite spin S has expectation S(S + 1). The optional
+    `dtype` defaults to the JAX real type.
+    """
 
     sector: FermionSector
     dtype: DTypeLike = field(default_factory=lambda: jnp.result_type(float), kw_only=True)
@@ -58,10 +62,12 @@ class S2(Operator):
 @tree.register(dynamic=("sector", "diagonal", "terms"), static=("e0",))
 @dataclass(init=False, slots=True, eq=False, repr=False)
 class FermionHamiltonian(Hamiltonian):
-    """Normal-ordered terms (create[T,k], annihilate[T,k], coeff[T]), k = 1 or 2.
+    """Normal-ordered one- and two-body terms with constant offset `e0`.
 
-    Both mode lists are strictly increasing. The lowest annihilation index
-    acts first. For H_xy = ⟨x|H|y⟩ the creation modes are occupied in x.
+    Each group in `terms` contains `(create, annihilate, coeff)`. The mode
+    arrays have shape `(T, k)` for T terms of rank k = 1 or 2, with one
+    coefficient per term. Both mode lists are strictly increasing. The
+    lowest annihilation index acts first.
     """
 
     sector: FermionSector

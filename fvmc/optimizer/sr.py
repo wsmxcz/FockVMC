@@ -17,7 +17,10 @@ def sr(
     shift: float = 1.0e-3,
     dtype: DTypeLike | None = None,
 ) -> optax.GradientTransformationExtraArgs:
-    """Solve the regularized SR equations by matrix-free conjugate gradients."""
+    """Solve in parameter space by matrix-free conjugate gradients.
+
+    `shift` adds a multiple of the identity to the centered metric.
+    """
     dtype = jnp.result_type(dtype or float)
 
     def update_fn(

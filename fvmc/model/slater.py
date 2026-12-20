@@ -18,7 +18,16 @@ from .symmetry import Symmetry
 
 
 class Slater(Model):
-    """Particle or hole determinants with commuting sector-preserving projectors."""
+    """A determinant of occupied orbitals in a fermion `sector`.
+
+    `symmetry` is a tuple of commuting projectors. Set `spin` to project onto
+    total spin S in a two-component sector. By default both projections
+    are absent and `dtype` is the JAX real type.
+
+    `use_holes=True` selects the complementary determinant and `None` selects
+    the smaller representation. The default uses particles. `init_scale`
+    sets the scale of the random orbital initialization (0.001 by default).
+    """
 
     sector: FermionSector
     symmetry: tuple[Symmetry, ...] = ()
@@ -265,10 +274,14 @@ class Slater(Model):
 
 
 class Backflow(Slater):
-    """Orbital MLP on occupations with an elementwise hidden activation.
+    """A Slater determinant whose orbitals depend on the configuration.
 
-    The network runs in dtype. Parameters and determinants use JAX's default precision.
-    With activation=None, merge the bias-free linear factors for evaluation.
+    `width` sets the hidden layer sizes, with one layer of 256 units by default.
+    Supply an elementwise `activation` for nonlinear backflow. With `None`,
+    evaluation combines the linear factors.
+
+    The network runs in `dtype`. Parameters and determinants use JAX's
+    default precision. The remaining options follow `Slater`.
     """
 
     width: int | tuple[int, ...] = (256,)

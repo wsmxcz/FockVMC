@@ -13,7 +13,13 @@ from .local import LocalOperator
 
 @tree.register(dynamic=("sector", "terms"))
 class SpinHamiltonian(LocalOperator, Hamiltonian):
-    """Bilinear spin couplings and local fields in the Cartesian (x, y, z) basis."""
+    """Bilinear spin interactions and local fields in Cartesian coordinates.
+
+    A scalar `j` multiplies the spin dot product on every bond. Supply one
+    coupling per bond or an array of shape `(n_bonds, 3, 3)` for anisotropic
+    exchange. A scalar `field` adds `field * Sᶻ` at each site. Use an array of
+    shape `(n_sites, 3)` for site-dependent vector fields.
+    """
 
     __slots__ = ()
 

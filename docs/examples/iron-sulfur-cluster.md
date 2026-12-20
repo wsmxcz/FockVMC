@@ -1,9 +1,11 @@
+---
+hide: [toc]
+---
+
 # Fe<sub>2</sub>S<sub>2</sub> spin ladder
 
-Resolve the energies of six spin multiplets in an active space of
-30 electrons and 20 orbitals. Equal spin populations fix \(M_S=0\).
-Projection selects the total spin \(S\) without changing the integrals
-or the particle counts.
+Project onto total spin $S=0,\ldots,5$ in an active space of 30 electrons
+and 20 orbitals. Equal spin populations keep $M_S=0$ throughout.
 
 ## Calculation
 
@@ -16,14 +18,11 @@ the Backflow wave function.
 ```
 
 The bundled `fe2s2.FCIDUMP` contains the [active-space integrals](https://github.com/zhendongli2008/Active-space-model-for-Iron-Sulfur-Clusters/tree/9a08b9de0af9a28b70fffaf9c88318a28ef256b8/Fe2S2_and_Fe4S4/Fe2S2).
-In a notebook, start from the repository root. The Coulomb operator
-uses `eps` to control semi-stochastic contraction. Weak couplings are
-sampled during the Hamiltonian action.
+The Coulomb operator samples weak couplings below the threshold `eps`.
 
 ## Results
 
-Run the script for `spin` from 0 to 5 and compare each sector with
-the corresponding [GPU-FCI energy](https://doi.org/10.1021/acs.jctc.6c00948)
+Energy errors are measured relative to the [GPU-FCI energies](https://doi.org/10.1021/acs.jctc.6c00948)
 (Gao et al., 2026, Table 7).
 
 <figure class="benchmark">
@@ -40,9 +39,8 @@ the corresponding [GPU-FCI energy](https://doi.org/10.1021/acs.jctc.6c00948)
 
 ## Spin gaps
 
-Hold the optimized parameters fixed and estimate each energy over
-128 batches. Subtract the singlet energy of each method to obtain
-\(\Delta E_S=E_S-E_0\).
+Each VMC energy is estimated over 128 batches at fixed optimized
+parameters. Both methods use their own singlet reference, $\Delta E_S=E_S-E_0$.
 
 <figure class="benchmark">
   <figcaption><span>FockVMC</span><span class="reference">GPU-FCI</span></figcaption>
@@ -50,7 +48,7 @@ Hold the optimized parameters fixed and estimate each energy over
   <img src="../assets/figures/fe2s2-error.svg" alt="The energy estimate for S = 5 agrees with FCI within one standard error.">
 </figure>
 
-For \(S=0\) through \(4\), the energy errors partly cancel in the
-gaps. The \(S=5\) energy agrees with FCI within one Monte Carlo standard
+For $S=0$ through $4$, the energy errors partly cancel in the
+gaps. The $S=5$ energy agrees with FCI within one Monte Carlo standard
 error. The singlet energy is higher than its FCI reference, so the
-\(S=5\) gap is underestimated.
+$S=5$ gap is underestimated.

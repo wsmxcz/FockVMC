@@ -1,14 +1,17 @@
+---
+hide: [toc]
+---
+
 # Water in 6-31G
 
-The Hartree–Fock determinant dominates the ground state of H<sub>2</sub>O.
-To recover the correlation energy, the chains must also visit excited
-determinants. How does the choice of proposal affect this search?
+Compare local and Hamiltonian proposals starting from the same
+Hartree–Fock determinant.
 
 ## Calculation
 
-Use the restricted Hartree–Fock solution from PySCF to build the Coulomb
-Hamiltonian and initialize the Backflow orbitals. Restrict both samplers
-to the same \(A_1\) sector of \(C_{2\mathrm{v}}\). The energy includes nuclear repulsion.
+Build the Coulomb Hamiltonian and initialize the Backflow orbitals from
+the restricted PySCF solution. Both runs use the $A_1$ sector of $C_{2v}$
+and include nuclear repulsion in the energy.
 
 ```python title="examples/h2o.py"
 --8<-- "h2o.py"
@@ -33,7 +36,5 @@ path = "runs/h2o/mc"
   <img src="../assets/figures/h2o-acceptance.svg" alt="HamSampler accepts more moves throughout optimization.">
 </figure>
 
-With `MCSampler`, most proposals are rejected. The energy decreases
-but levels off above the full CI reference. `HamSampler` accepts more
-moves and recovers more of the correlation energy in the same number
-of updates.
+At the same update count, `HamSampler` has a higher acceptance rate
+and recovers more of the correlation energy than `MCSampler`.

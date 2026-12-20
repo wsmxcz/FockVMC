@@ -20,11 +20,12 @@ def suhf(
     *,
     spin: float = 0,
 ) -> tuple[jax.Array, jax.Array]:
-    """Optimize one determinant by variation after spin projection.
+    """Optimize a determinant after projection onto total spin `spin`.
 
-    ca0[n_orb, na] and cb0[n_orb, nb] are real, full-rank occupied columns in the
-    Hamiltonian basis. The initial determinant must overlap the target spin.
-    Return orthonormal occupied columns for each spin.
+    Supply real occupied orbital matrices `ca0` and `cb0` in the basis of `ham`,
+    with one column per electron of the corresponding spin. The initial
+    determinant must overlap the target spin sector. The result is a pair
+    of matrices with orthonormal occupied columns.
     """
     from scipy.optimize import minimize
 
@@ -99,7 +100,11 @@ def slater_sample(
     key: jax.Array,
     spin: float = 0,
 ) -> jax.Array:
-    """Draw independent configurations from a spin-projected Slater determinant."""
+    """Draw `n_samples` independent configurations from a spin-projected determinant.
+
+    `ca` and `cb` contain the occupied spin-up and spin-down orbitals in columns.
+    The returned rows can initialize the chains of a Monte Carlo sampler.
+    """
     n_elec = sum(sector.n_fermions)
     projector = Symmetry.spin(sector, spin)
     coeff = jnp.asarray(projector.coeff)

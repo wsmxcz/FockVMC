@@ -12,7 +12,7 @@ from ..utils import tree
 @tree.register(dynamic=("count",), static=("n_sites", "dim", "n_sum", "shape"))
 @dataclass(frozen=True, slots=True, eq=False)
 class QuditSector:
-    """Qudits with levels 0, …, dim − 1 and an optional fixed sum of level indices."""
+    """Local levels from zero through `dim - 1`. Set `n_sum` to fix the sum of level indices."""
 
     n_sites: int
     dim: int
@@ -41,6 +41,7 @@ class QuditSector:
         object.__setattr__(self, "count", jax.device_put(count))
 
     def reference(self, n_samples: int = 1) -> np.ndarray:
+        """Repeat a configuration with the prescribed sum, or all zeros for a free sum."""
         q, r = divmod(self.n_sum or 0, self.n_sites)
         x = np.full((n_samples, self.n_sites), q, dtype=np.int32)
         x[:, :r] += 1
@@ -109,7 +110,11 @@ class QuditSector:
 
     @jax.jit
     def propose(self, key: jax.Array, x: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
-        """Change one level or transfer one unit at fixed sum. Forbidden moves stay put."""
+        """Propose a change of level or a transfer of one unit at fixed sum.
+
+        Pass one random key per row. The result contains the updated keys,
+        proposed configurations and a zero log proposal ratio.
+        """
         n_configs, n_sites = x.shape
         idx = jnp.arange(n_configs, dtype=jnp.int32)
         key, site_key, step_key = jax.vmap(lambda k: jax.random.split(k, 3), out_axes=1)(key)
@@ -136,7 +141,10 @@ class QuditSector:
 @tree.register(dynamic=("count",), static=("n_sites", "dim", "n_sum", "shape", "spin", "total"))
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class SpinSector(QuditSector):
-    """Spin-S basis with local index m + S and optional fixed total Sᶻ."""
+    """A spin of magnitude `spin` at each site. Set `total` to fix total Sᶻ.
+
+    The local index is `m + spin`, so a spin-½ site uses 0 for down and 1 for up.
+    """
 
     spin: float
     total: float | None
@@ -156,7 +164,7 @@ class SpinSector(QuditSector):
 @tree.register(dynamic=("count",), static=("n_sites", "dim", "n_sum", "shape"))
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class BosonSector(QuditSector):
-    """Boson occupations from zero through n_max, optionally at fixed total number."""
+    """Local occupations from zero through `n_max`. Set `n_bosons` to fix their sum."""
 
     def __init__(self, n_sites: int, n_max: int, n_bosons: int | None = None):
         QuditSector.__init__(self, n_sites, n_max + 1, n_bosons)

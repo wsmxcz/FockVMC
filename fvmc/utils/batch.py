@@ -13,7 +13,12 @@ import jax.numpy as jnp
 
 @dataclass(frozen=True, slots=True)
 class Batch:
-    """Independent work limits. None leaves the corresponding axis intact."""
+    """Limit work per block independently of the number of samples.
+
+    `forward` and `backward` count configurations per model and derivative
+    evaluation, respectively. `conns` counts candidate connections per
+    operator block. Set a limit to `None` to process that axis in one block.
+    """
 
     forward: int | None = 4096  # Configurations per model evaluation.
     backward: int | None = 1024  # Configurations per derivative evaluation.

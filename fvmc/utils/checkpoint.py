@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 
 def save(path: str | Path, vmc: VMC) -> Path:
-    """Save the evolving VMC state alongside the shared experiment setup."""
+    """Save the run at `vmc.n_steps` and return the checkpoint path."""
     path = Path(path)
     folder = path / "checkpoints"
     folder.mkdir(parents=True, exist_ok=True)
@@ -75,7 +75,11 @@ def save(path: str | Path, vmc: VMC) -> Path:
 
 
 def load(path: str | Path, *, step: int | None = None) -> VMC:
-    """Restore an experiment without parameter initialization or chain burn-in."""
+    """Restore a run from its directory at the latest checkpoint or a specified `step`.
+
+    The restored calculation includes the parameters, optimizer state and
+    sampler state, so the next update continues without thermalization.
+    """
     from ..vmc import VMC
     from ..vstate import VState
 

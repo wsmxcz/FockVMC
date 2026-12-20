@@ -12,7 +12,7 @@ from ..utils.batch import chunk
 
 
 def grad(*, dtype: DTypeLike | None = None) -> optax.GradientTransformationExtraArgs:
-    """Pull weighted log derivatives back to real parameter gradients."""
+    """Compute the energy gradient with respect to the real parameters."""
     dtype = jnp.result_type(dtype or float)
 
     def update_fn(

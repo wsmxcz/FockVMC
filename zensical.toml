@@ -1,7 +1,7 @@
 [project]
 site_name = "FockVMC"
 site_url = "https://wsmxcz.github.io/FockVMC/"
-extra_css = ["assets/site.css"]
+extra_css = ["assets/site.css", "assets/benchmarks.css"]
 repo_url = "https://github.com/wsmxcz/FockVMC"
 extra_javascript = [
     "assets/mathjax.js",
@@ -27,25 +27,37 @@ nav = [
         { "Water" = "examples/water.md" },
         { "Iron–Sulfur Cluster" = "examples/iron-sulfur-cluster.md" },
     ] },
-    { "API" = "api/index.md" },
+    { "API" = [
+        { "Core" = "api/index.md" },
+        { "Hilbert" = "api/hilbert.md" },
+        { "Lattice" = "api/lattice.md" },
+        { "Model" = "api/model.md" },
+        { "Operator" = "api/operator.md" },
+        { "Sampler" = "api/sampler.md" },
+        { "Optimizer" = "api/optimizer.md" },
+        { "Utilities" = "api/utilities.md" },
+    ] },
     { "Development" = [
         { "Architecture" = "development/architecture.md" },
         { "Conventions" = "development/conventions.md" },
+        { "Extending FockVMC" = "development/extending.md" },
     ] },
+    { "Roadmap" = "roadmap.md" },
 ]
 
+[project.extra]
+generator = false
+
 [project.theme]
-variant = "modern"
-features = ["navigation.tabs", "content.code.copy"]
+icon.repo = "fontawesome/brands/github"
+features = ["navigation.tabs", "navigation.tabs.sticky", "toc.follow", "content.code.copy"]
 
 [project.theme.palette]
-scheme = "default"
 primary = "white"
 accent = "blue"
 
 [project.markdown_extensions.pymdownx.arithmatex]
 generic = true
-
 
 [project.markdown_extensions.md_in_html]
 [project.markdown_extensions.attr_list]
@@ -53,3 +65,20 @@ generic = true
 [project.markdown_extensions.pymdownx.snippets]
 base_path = ["examples"]
 check_paths = true
+
+[project.plugins.redirects.redirect_maps]
+"development/roadmap.md" = "roadmap.md"
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["."]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+show_root_heading = true
+show_root_full_path = false
+show_source = false
+show_bases = false
+show_labels = false
+separate_signature = true
+merge_init_into_class = true
+line_length = 76
+members = false

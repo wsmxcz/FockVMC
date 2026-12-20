@@ -20,10 +20,14 @@ def minsr(
     nu: float = 0.0,
     dtype: DTypeLike | None = None,
 ) -> optax.GradientTransformationExtraArgs:
-    """Solve MinSR in sample space using the centered, weighted log derivatives.
+    """Solve the regularized equations in sample space.
 
-    Minimize ||J d - 2 residual||² + shift ||D (d - mu previous)||².
-    D is the identity unless nu enables diagonal scaling.
+    | Parameter | Meaning |
+    | --- | --- |
+    | `shift` | Diagonal regularization. |
+    | `mu` | Fraction of the previous direction used as the regularization center. |
+    | `nu` | Decay factor for squared changes in direction. Zero disables diagonal scaling. |
+    | `dtype` | Real precision of the linear solve. |
     """
     dtype = jnp.result_type(dtype or float)
 

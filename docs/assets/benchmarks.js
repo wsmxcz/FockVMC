@@ -7,7 +7,7 @@
   library.onload = () => figures.forEach(figure => enhance(figure).catch(console.error))
   document.head.append(library)
 
-  function element(tag, className, text = "") {
+  function element(tag, className = "", text = "") {
     const node = document.createElement(tag)
     node.className = className
     node.textContent = text
@@ -15,7 +15,7 @@
   }
 
   function unitLabel(unit) {
-    const label = element("small", "")
+    const label = element("small")
     if (unit.startsWith("J₁")) {
       label.append(element("var", "", "J"), element("sub", "", "1"))
     } else if (unit.startsWith("t")) {
@@ -76,7 +76,8 @@
     return raw.concat(curves)
   }
 
-  async function draw(chart, labels, windowSize, spin, last, img) {
+  async function draw(chart, img, labels, {window: windowSize, spin, charts}) {
+    const last = chart === charts.at(-1)
     const {title, unit, limits, ticks, scale} = chart
     function axis(value) {
       if (scale === "log") return Math.log10(value)
@@ -84,15 +85,17 @@
     }
     const metric = element("div", "metric")
     const header = element("header", "", title)
-    const output = element("output", "")
+    const output = element("output")
     header.append(unitLabel(unit), output)
     const plot = element("div", "plot")
     plot.setAttribute("aria-label", img.alt)
     metric.append(header, plot)
-    const range = spin ? [-.3, 5.3] : [0, 1000]
+    const count = chart.series[0].values.length
+    const padding = .3
+    const range = spin ? [-padding, count - 1 + padding] : [0, count]
+    const margin = {l: 52, r: 22, b: last ? 50 : 10, t: 10}
     const layout = {
-      width: img.parentElement.clientWidth, height: last ? 243 : 203,
-      margin: {l: 52, r: 22, b: last ? 50 : 10, t: 10},
+      width: img.parentElement.clientWidth, height: 183 + margin.t + margin.b, margin,
       font: {family: getComputedStyle(img).fontFamily, size: 13, color: "#53677c"},
       hovermode: "x", hoverdistance: 48, showlegend: false,
       xaxis: {
@@ -108,6 +111,7 @@
     await Plotly.newPlot(plot, traces(chart, labels, windowSize, axis), layout,
       {displayModeBar: false, doubleClick: false, scrollZoom: false})
     const cursor = element("div", "cursor")
+    cursor.style.insetBlock = `${margin.t}px ${margin.b}px`
     cursor.hidden = true
     plot.append(cursor)
     const initial = {"xaxis.range": [...range], "yaxis.range": limits.map(axis)}
@@ -155,10 +159,9 @@
     function refresh() {
       clearValues(panels)
       for (const {plot} of panels) {
-        const raw = trace => trace.meta === "raw"
         Plotly.restyle(plot, {
-          visible: plot.data.map(t => plot.data.length === 1 || (visible.has(t.name) && (noise || !raw(t)))),
-          hoverinfo: plot.data.map(t => noise && !raw(t) ? "skip" : "none")
+          visible: plot.data.map(t => plot.data.length === 1 || (visible.has(t.name) && (noise || t.meta !== "raw"))),
+          hoverinfo: plot.data.map(t => noise && t.meta !== "raw" ? "skip" : "none")
         })
       }
     }
@@ -226,16 +229,15 @@
   async function enhance(figure) {
     const images = [...figure.querySelectorAll("img")]
     const response = await fetch(images[0].src.replace(/\.svg$/, ".json"))
-    const {charts, window: windowSize, spin} = await response.json()
+    const data = await response.json()
     const legend = figure.querySelector("figcaption")
     const labels = [...legend.children].map(item => ({
       item, name: item.textContent, reference: item.classList.contains("reference"),
       color: getComputedStyle(item).getPropertyValue("--series").trim()
     }))
-    const panels = await Promise.all(charts.map((chart, i) =>
-      draw(chart, labels, windowSize, spin, i === charts.length - 1, images[i])))
+    const panels = await Promise.all(data.charts.map((chart, i) => draw(chart, images[i], labels, data)))
     panels.forEach(({metric}, i) => images[i].replaceWith(metric))
-    const reset = controls(legend, labels, panels, windowSize > 0)
+    const reset = controls(legend, labels, panels, data.window > 0)
     linkPanels(figure, panels, reset)
   }
 })()

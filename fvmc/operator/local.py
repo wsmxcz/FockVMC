@@ -16,10 +16,12 @@ from .base import Operator
 @tree.register(dynamic=("sector", "terms"))
 @dataclass(init=False, slots=True, eq=False, repr=False)
 class LocalOperator(Operator):
-    """Sum of local matrices acting on ordered site tuples.
+    """Sum of local matrices on ordered site tuples.
 
-    The first site is the most significant digit in the local basis.
-    A fixed total projects each matrix onto sectors of equal local sum.
+    Each entry of `terms` is a pair `(sites, matrix)`. For `sites` of shape
+    `(T, k)`, supply one square matrix of dimension `sector.dim ** k` or
+    a stack of T such matrices. The first site is the most significant
+    digit in the local basis. A fixed sum removes transitions that change it.
     """
 
     sector: QuditSector

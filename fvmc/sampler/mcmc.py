@@ -20,7 +20,11 @@ from .base import Sampler
 @tree.register(dynamic=("proposal", "x", "key"), static=("n_draws", "discard_steps"))
 @dataclass(slots=True, eq=False)
 class MCSampler(Sampler):
-    """Persistent Metropolis chains with local proposals and Born measurements."""
+    """Sample the Born distribution with persistent Metropolis chains.
+
+    The sector proposes local moves. After each measurement the final chain
+    configurations become the starting points for the next measurement.
+    """
 
     checkpoint_fields = ("x", "key")
 
@@ -45,7 +49,15 @@ class MCSampler(Sampler):
         batch: Batch = Batch(),
         **options: Any,
     ) -> Self:
-        """Initialize one key per chain and thermalize at fixed parameters."""
+        """Split `key` across chains and thermalize at the current parameters.
+
+        Pass `x` with one initial configuration per chain or set `n_chains` to
+        draw initial configurations uniformly from the sector (1024 by default).
+
+        `thermal_steps` runs once at initialization. Each measurement skips
+        `discard_steps` transitions, then retains `n_draws` consecutive draws
+        per chain. `batch.forward` limits the evaluation block during initialization.
+        """
         x_key, key = jax.random.split(key)
         if n_draws <= 0 or thermal_steps < 0 or discard_steps < 0:
             raise ValueError("require positive n_draws and nonnegative step counts")
@@ -173,11 +185,12 @@ class MCSampler(Sampler):
 )
 @dataclass(slots=True, eq=False, kw_only=True)
 class HamSampler(MCSampler):
-    """Tempered Hamiltonian proposals with symmetric recycling.
+    """Propose moves along Hamiltonian connections and recycle both endpoints.
 
-    The chain samples d(x) |ψ(x)|**alpha. Each measurement chooses either
-    endpoint of the proposed edge with equal probability, independently of
-    the Metropolis decision.
+    The chain density is proportional to `d(x) |ψ(x)|^α`, where `d(x)` is
+    the sum of outgoing proposal weights. A measurement picks either
+    endpoint with equal probability, independently of acceptance. The
+    measurement density accounts for this choice.
     """
 
     checkpoint_fields = ("x", "key", "alpha")
@@ -195,7 +208,12 @@ class HamSampler(MCSampler):
         discard_steps: int = 16,
         **kwargs: Any,
     ) -> Self:
-        """Start at alpha=2 for adaptive tempering, otherwise keep the supplied exponent."""
+        """Use `ham` for proposals and the initial `state` for thermalization.
+
+        Set `alpha` in [0, 2] for a fixed exponent. With `None`, the exponent
+        starts at 2 and adapts after each measurement. Pass `key`, chain
+        initialization and draw settings as in `MCSampler.init`.
+        """
         if alpha is not None and not 0 <= alpha <= 2:
             raise ValueError("alpha must be in [0, 2]")
         return super(HamSampler, cls).init(

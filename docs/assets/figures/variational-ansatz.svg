@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 330" role="img" aria-labelledby="title desc">
+  <title id="title">Structure of a variational ansatz</title>
+  <desc id="desc">Physical structure, algebraic representation and parameterization jointly define a family of quantum states and shape its expressivity, computational cost and optimization.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 10" refX="7" refY="5" markerWidth="7" markerHeight="9" orient="auto">
+      <path d="M1 1 7 5 1 9" fill="none" stroke="#57748e" stroke-width="1.2"/>
+    </marker>
+    <g id="column" stroke="#bdcbd7" fill="white">
+      <rect x="-115" y="4" width="230" height="116" rx="5"/>
+      <path d="M-98 40H98" stroke="#dce4eb"/>
+      <rect x="-115" y="262" width="230" height="64" rx="5"/>
+    </g>
+  </defs>
+
+  <use href="#column" x="118"/>
+  <use href="#column" x="360"/>
+  <use href="#column" x="602"/>
+  <rect x="3" y="159" width="714" height="66" rx="5" fill="#f2f6fa" stroke="#91acc3"/>
+
+  <g fill="none" stroke="#57748e" stroke-width="1.2">
+    <path d="M118 120v19h484v-19M360 225v18"/>
+    <g marker-end="url(#arrow)">
+      <path d="M360 120v37"/>
+      <path d="M360 243H118v17"/>
+      <path d="M360 243v17"/>
+      <path d="M360 243h242v17"/>
+    </g>
+  </g>
+
+  <g text-anchor="middle" font-family="Arial, sans-serif" font-size="13.5" fill="#394b5a">
+    <g font-size="15" font-weight="bold" fill="#1e354b">
+      <text x="118" y="28">Physical Structure</text>
+      <text x="360" y="28">Algebraic Representation</text>
+      <text x="602" y="28">Parameterization</text>
+      <text x="360" y="186" font-size="20">Variational Ansatz</text>
+      <text x="118" y="287">Expressivity</text>
+      <text x="360" y="287">Computation</text>
+      <text x="602" y="287">Optimization</text>
+    </g>
+    <text x="118" y="62">Symmetry and statistics</text>
+    <text x="118" y="83">Correlation and entanglement</text>
+    <text x="118" y="104">Locality and separability</text>
+    <text x="360" y="62">Products and exterior powers</text>
+    <text x="360" y="83">Exponential maps</text>
+    <text x="360" y="104">Tensor contractions</text>
+    <text x="602" y="62">Variational degrees of freedom</text>
+    <text x="602" y="83">Functional dependencies</text>
+    <text x="602" y="104">Parameter sharing</text>
+    <text x="360" y="208" font-size="14">Parameterized family of quantum states</text>
+    <text x="118" y="310">Approximation accuracy</text>
+    <text x="360" y="310">Computational cost</text>
+    <text x="602" y="310">Convergence rate and stability</text>
+  </g>
+</svg>

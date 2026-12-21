@@ -32,7 +32,7 @@ class Slater(Model):
     sector: FermionSector
     symmetry: tuple[Symmetry, ...] = ()
     use_holes: bool | None = False  # None selects the smaller determinant.
-    init_scale: float = 1.0e-3
+    init_scale: float = 1.0e-2
     spin: float | None = None  # Target total spin, or None to omit SU(2) projection.
 
     def setup(self) -> None:

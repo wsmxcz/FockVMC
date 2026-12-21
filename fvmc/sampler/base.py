@@ -15,12 +15,15 @@ class Sampler(ABC):
 
     @abstractmethod
     def measure(
-        self, state: VState, ops: Mapping[str, Operator], *, batch: Batch = Batch()
+        self,
+        state: VState,
+        ops: Mapping[str, Operator],
+        *,
+        batch: Batch = Batch(),
+        optimize: bool = False,
     ) -> tuple:
-        """Return `(x, logpsi, logr, actions, sampling)` in basis order or draw-major order.
+        """Return (record, x, sqrtw, residual, logabs) in basis or draw-major order.
 
-        `logpsi` and `logr` give the complex log amplitude and log measurement
-        density for each row of `x`. Each entry in `actions` holds a scaled
-        operator action and its log scale. `sampling` contains the sample and
-        chain counts, with zero chains for deterministic sums.
+        With optimize=True, compute normalized square-root weights and the
+        energy residual. Adaptive chains also return source log magnitudes.
         """

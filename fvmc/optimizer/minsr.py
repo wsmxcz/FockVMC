@@ -10,20 +10,23 @@ import jax.scipy.sparse.linalg as jsp_sparse
 import optax
 from numpy.typing import DTypeLike
 
-from ..model import Model
+from ..vstate import VState
+from .base import Optimizer
 
 
 def minsr(
+    tx: optax.GradientTransformation,
     *,
     shift: float = 1.0e-3,
     mu: float = 0.95,
     nu: float = 0.0,
     dtype: DTypeLike | None = None,
-) -> optax.GradientTransformationExtraArgs:
+) -> Optimizer:
     """Solve the regularized equations in sample space.
 
     | Parameter | Meaning |
     | --- | --- |
+    | `tx` | Optax transformation applied to the MinSR direction. |
     | `shift` | Diagonal regularization. |
     | `mu` | Fraction of the previous direction used as the regularization center. |
     | `nu` | Decay factor for squared changes in direction. Zero disables diagonal scaling. |
@@ -31,38 +34,46 @@ def minsr(
     """
     dtype = jnp.result_type(dtype or float)
 
-    init = optax.tree.zeros_like if mu else optax.init_empty_state
+    def init(params):
+        history = optax.tree.zeros_like(params) if mu or nu else None
+        variance = optax.tree.ones_like(params) if nu else None
+        return history, variance, tx.init(params)
 
-    def update_fn(
-        residual: jax.Array,
+    @jax.jit(static_argnames="backward")
+    def update(
+        state: VState,
         opt_state: Any,
-        params: Any,
-        *,
-        model: Model,
         x: jax.Array,
         sqrtw: jax.Array,
+        residual: jax.Array,
+        *,
         backward: int | None = None,
-    ) -> tuple[Any, Any]:
+    ) -> tuple[Any, Any, jax.Array]:
+        # Log derivatives are undefined at nodes.
+        x = jnp.where(sqrtw[:, None] > 0, x, x[jnp.argmax(sqrtw)])
+        history, variance, tx_state = opt_state
+        model, params = state.model, state.params
         sqrtw = sqrtw.astype(dtype)
         gram, jvp = model.linearize(params, x, sqrtw=sqrtw, backward=backward, dtype=dtype)
         vjp = jax.linear_transpose(jvp, params)
 
         # Center both sample axes without forming the dense projector.
-        gauge = jnp.kron(sqrtw[:, None], jnp.eye(model.n_coords, dtype=dtype))
+        n = model.n_coords
+        gauge = jnp.kron(sqrtw[:, None], jnp.eye(n, dtype=dtype))
         modes = gram @ gauge
         modes -= 0.5 * gauge @ (gauge.T @ modes)
         gram -= modes @ gauge.T + gauge @ modes.T
+        blocks = gram.reshape(len(x), n, len(x), n).diagonal(axis1=0, axis2=2)
         gram = gram.at[jnp.diag_indices(len(gram))].add(shift)
         solve = partial(jsp_linalg.cho_solve, jsp_linalg.cho_factor(gram, lower=True))
 
         rhs = 2 * residual.astype(dtype).ravel()
         if mu:
-            history = optax.tree.scale(mu, opt_state[0] if nu else opt_state)
-            tangent = jvp(history)
+            center = optax.tree.scale(mu, history)
+            tangent = jvp(center)
             rhs -= tangent - gauge @ (gauge.T @ tangent)
 
         if nu:
-            previous, variance = opt_state
             inv_metric = jax.tree.map(lambda v: (v**0.25 + 1.0e-8) ** -2, variance)
 
             def metric(v: jax.Array) -> jax.Array:
@@ -75,19 +86,26 @@ def minsr(
         else:
             coeff = solve(rhs)
 
+        # Squared centered normal-equation residual, up to the common shift².
+        a = coeff.reshape(len(x), n)
+        v = ((gram @ coeff if nu else rhs) - shift * coeff).reshape(a.shape)
+        w = sqrtw**2
+        score = jnp.einsum("ni,ijn,nj->n", a, blocks, a)
+        score += w * (w * jnp.vdot(a, v) - 2 * (a * v).sum(axis=1))
+        score = jnp.maximum(score, 0)
+
         direction = vjp(coeff - gauge @ (gauge.T @ coeff))[0]
         if nu:
             direction = optax.tree.mul(inv_metric, direction)
         if mu:
-            direction = optax.tree.add(history, direction)
+            direction = optax.tree.add(center, direction)
         if nu:
             variance = jax.tree.map(
-                lambda v, d, p: nu * v + (d - p) ** 2, variance, direction, previous
+                lambda v, d, p: nu * v + (d - p) ** 2, variance, direction, history
             )
-            return direction, (direction, variance)
-        return direction, direction if mu else opt_state
 
-    return optax.GradientTransformationExtraArgs(
-        (lambda p: (optax.tree.zeros_like(p), optax.tree.ones_like(p))) if nu else init,
-        update_fn,
-    )
+        updates, tx_state = tx.update(direction, tx_state, params)
+        history = direction if mu or nu else None
+        return optax.apply_updates(params, updates), (history, variance, tx_state), score
+
+    return Optimizer(init, update)

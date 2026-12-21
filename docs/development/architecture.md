@@ -28,7 +28,7 @@ the same sign convention.
 **Measurement.** `Sampler.measure` evaluates the current `VState`.
 `ExactSampler` builds a sparse matrix on the supplied basis and reuses
 it across steps. Monte Carlo samplers evaluate the wave function on
-connected configurations. Both paths return the same
+connected configurations. Both paths reduce the same
 [scaled operator actions](conventions.md#operator-actions).
 
 **Estimation.** `stats.statistics` combines the actions with the log
@@ -37,8 +37,9 @@ variances, standard errors and sampling diagnostics.
 [expect](../api/index.md#fvmc.expect) returns this record at fixed parameters.
 
 **Optimization.** [VMC.step](../api/index.md#fvmc.VMC.step) also requests
-`sqrtw` and the energy residual. `VMC.update` passes them to the Optax
-transformation along with the model, parameters and sampled configurations.
+`sqrtw` and the energy residual. `VMC.step` passes them to the optimizer
+with the variational state and sampled configurations. The optimizer applies
+its Optax transformation and returns per-sample scores for adaptive tempering.
 Only the observable named `energy` enters the residual. Additional
 observables share the measurement and appear in the record.
 
@@ -51,9 +52,8 @@ advances persistent chains even though the parameters stay fixed.
 
 A run stores its model, operators and optimizer transformation once.
 Checkpoints capture the parameters, optimizer state, update count and
-the sampler fields listed in `checkpoint_fields`. For `MCSampler` these
-are the configurations and random keys. `HamSampler` also saves the
-tempering exponent.
+the sampler fields listed in `checkpoint_fields`. `MCSampler` saves
+configurations, random keys and the tempering exponent.
 
 Record $t$ describes the parameters **before** update $t$. After 100
 updates the last record is 99. [Loading](../api/index.md#fvmc.load)

@@ -29,17 +29,19 @@ ham = SpinHamiltonian(sector, bond, exchange)
 # Alternate the two Néel configurations across 4096 chains.
 sublattice = lattice.coords.sum(axis=1) % 2 == 0
 neel = sublattice.astype(np.int32)
+
+chain_key, init_key = jax.random.split(jax.random.key(0))
 x = np.tile([1 - neel, neel], (2048, 1))
 
 # Encode the Marshall sign in the visible RBM biases.
-chain_key, init_key = jax.random.split(jax.random.key(0))
 model = RBM(alpha=2, dtype=jnp.complex64)
 state = VState.init(model, x, key=init_key)
 visible = state.params["visible"]
 state.params["visible"] = visible.at[sublattice, 1].set(-0.5 * jnp.pi)
 
 sampler = MCSampler.init(sector, state, key=chain_key, x=x, discard_steps=16)
+optimizer = minsr(optax.sgd(0.03))
 
-optimizer = optax.chain(minsr(), optax.scale_by_learning_rate(0.03))
+path = f"runs/heisenberg/J2-{j2:g}"
 vmc = VMC.init(state, ham, sampler, optimizer)
-vmc.run(1000, path=f"runs/heisenberg/J2-{j2:g}")
+vmc.run(1000, path=path)

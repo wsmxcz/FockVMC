@@ -2,54 +2,66 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Self
+from typing import Self
 
 import jax
 import jax.numpy as jnp
-from jax.scipy.special import logsumexp
 from jax.typing import ArrayLike
 
 from ..hilbert import FermionSector, QuditSector
 from ..operator.base import Hamiltonian, Operator
-from ..utils import tree
+from ..utils import stats, tree
 from ..utils.batch import Batch
 from ..vstate import VState
 from .base import Sampler
 
 
-@tree.register(dynamic=("proposal", "x", "key"), static=("n_draws", "discard_steps"))
+@tree.register(
+    dynamic=("proposal", "x", "key", "alpha"),
+    static=("beta", "n_draws", "discard_steps", "adaptive"),
+)
 @dataclass(slots=True, eq=False)
 class MCSampler(Sampler):
-    """Sample the Born distribution with persistent Metropolis chains.
+    """Run persistent chains with local or Hamiltonian proposals.
 
-    The sector proposes local moves. After each measurement the final chain
-    configurations become the starting points for the next measurement.
+    Local moves sample |ψ|^α. Hamiltonian moves sample d |ψ|^α, where d is
+    the sum of outgoing proposal weights. Each draw measures the source
+    or its proposal independently of the Metropolis decision.
     """
 
-    checkpoint_fields = ("x", "key")
+    checkpoint_fields = ("x", "key", "alpha")
 
     proposal: FermionSector | QuditSector | Hamiltonian
     x: jax.Array
     key: jax.Array
+    alpha: jax.Array
+    beta: float | None
+    adaptive: bool
     n_draws: int = 1
-    discard_steps: int = 1
+    discard_steps: int = 16
 
     @classmethod
     def init(
         cls,
-        sector: FermionSector | QuditSector,
+        proposal: FermionSector | QuditSector | Hamiltonian,
         state: VState,
         *,
         key: jax.Array,
+        alpha: float | None = 2.0,
+        beta: float | None = None,
         x: ArrayLike | None = None,
         n_chains: int | None = None,
         n_draws: int = 1,
         thermal_steps: int = 32,
         discard_steps: int = 1,
         batch: Batch = Batch(),
-        **options: Any,
     ) -> Self:
         """Split `key` across chains and thermalize at the current parameters.
+
+        Set `alpha` in [0, 2] or use `None` to adapt from 2 after each update.
+        For Hamiltonian proposals, `beta` is the probability of measuring
+        the proposed endpoint (default 0.5). With local proposals, leave
+        `beta` unset to measure the chain before each transition.
 
         Pass `x` with one initial configuration per chain or set `n_chains` to
         draw initial configurations uniformly from the sector (1024 by default).
@@ -58,6 +70,18 @@ class MCSampler(Sampler):
         `discard_steps` transitions, then retains `n_draws` consecutive draws
         per chain. `batch.forward` limits the evaluation block during initialization.
         """
+        if alpha is not None and not 0 <= alpha <= 2:
+            raise ValueError("alpha must be in [0, 2]")
+        if isinstance(proposal, Hamiltonian):
+            sector = proposal.sector
+            beta = 0.5 if beta is None else float(beta)
+            if not 0 <= beta <= 1:
+                raise ValueError("beta must be in [0, 1]")
+        else:
+            sector = proposal
+            if beta is not None:
+                raise ValueError("beta requires a Hamiltonian proposal")
+
         x_key, key = jax.random.split(key)
         if n_draws <= 0 or thermal_steps < 0 or discard_steps < 0:
             raise ValueError("require positive n_draws and nonnegative step counts")
@@ -73,8 +97,16 @@ class MCSampler(Sampler):
             if not len(x) or x.shape[1:] != sector.shape:
                 raise ValueError(f"expected x of shape (n_chains, {sector.shape[0]})")
         key = jax.random.split(key, len(x))
-        options.setdefault("proposal", sector)
-        sampler = cls(x=x, key=key, n_draws=n_draws, discard_steps=discard_steps, **options)
+        sampler = cls(
+            proposal=proposal,
+            beta=beta,
+            x=x,
+            key=key,
+            alpha=jnp.asarray(2.0 if alpha is None else alpha, dtype=jnp.result_type(float)),
+            adaptive=alpha is None,
+            n_draws=n_draws,
+            discard_steps=discard_steps,
+        )
         if thermal_steps:
             sampler.x, sampler.key, *_ = sampler.step(
                 state, n_draws=0, discard_steps=thermal_steps, forward=batch.forward
@@ -90,24 +122,21 @@ class MCSampler(Sampler):
         discard_steps: int,
         forward: int | None,
     ) -> tuple:
-        """Return new chains and [draw, chain] samples without mutating the sampler."""
-        is_ham = isinstance(self, HamSampler)
+        """Return new chains and draw-major samples without mutating the sampler."""
+        alpha, beta = self.alpha, self.beta
+        n_keys = 4 if beta else 3
         logpsi, n_forward = state.evaluate(self.x, size=forward)
 
         def transition(carry: tuple, _: None) -> tuple:
             key, x, logpsi, n_forward = carry
-            proposal = self.proposal.propose(key, x)
-            key, y = proposal[:2]
+            key, y, correction = self.proposal.propose(key, x)
 
             active = jnp.any(y != x, axis=-1)
-            logpsi_y, n_evaluated = state.evaluate(y, size=forward, mask=active)
+            logpsi_y, count = state.evaluate(y, size=forward, mask=active)
             delta = logpsi_y.real - logpsi.real
-            if is_ham:
-                log_ratio = jnp.where(self.alpha == 0, 0, self.alpha * delta)
-            else:
-                log_ratio = 2 * delta + proposal[2]
+            log_ratio = jnp.where(alpha == 0, 0, alpha * delta) + correction
 
-            keys = jax.vmap(lambda k: jax.random.split(k, 4 if is_ham else 3), out_axes=1)(key)
+            keys = jax.vmap(lambda k: jax.random.split(k, n_keys), out_axes=1)(key)
             key, accept_key, sample_key = keys[:3]
             u = jax.vmap(
                 lambda k: jax.random.uniform(
@@ -117,148 +146,95 @@ class MCSampler(Sampler):
             accept = active & (jnp.log(u) < log_ratio)
             x_next = jnp.where(accept[:, None], y, x)
             logpsi_next = jnp.where(accept, logpsi_y, logpsi)
-            carry = key, x_next, logpsi_next, n_forward + n_evaluated
+            carry = key, x_next, logpsi_next, n_forward + count
 
-            if is_ham:
-                take = active & jax.vmap(jax.random.bernoulli)(keys[3])
-                sample = jnp.where(take[:, None], y, x), jnp.where(take, logpsi_y, logpsi)
-            else:
-                sample = x_next, logpsi_next
-            return carry, ((*sample, sample_key), accept.sum())
+            # Measure the source or proposal independently of acceptance.
+            sample, value = x, logpsi
+            if beta:
+                take = active & jax.vmap(jax.random.bernoulli, in_axes=(0, None))(keys[3], beta)
+                sample = jnp.where(take[:, None], y, x)
+                value = jnp.where(take, logpsi_y, logpsi)
+            logabs = logpsi.real if self.adaptive else None
+            return carry, ((sample, value, sample_key, logabs), accept.sum())
 
         carry = self.key, self.x, logpsi, n_forward
         if discard_steps:
             carry, _ = jax.lax.scan(transition, carry, None, length=discard_steps)
         carry, (samples, accepted) = jax.lax.scan(transition, carry, None, length=n_draws)
         key, x, _, n_forward = carry
-        sampling = {"n_accept": accepted.sum(), "n_forward": n_forward}
-        return x, key, samples, sampling
+        samples = jax.tree.map(lambda a: a.reshape(n_draws * len(x), *a.shape[2:]), samples)
+        return x, key, samples, {"n_accept": accepted.sum(), "n_forward": n_forward}
 
     def measure(
-        self, state: VState, ops: Mapping[str, Operator], *, batch: Batch = Batch()
+        self,
+        state: VState,
+        ops: Mapping[str, Operator],
+        *,
+        batch: Batch = Batch(),
+        optimize: bool = False,
     ) -> tuple:
         """Measure consecutive draws at fixed parameters, then update persistent chains."""
-        n_chains = len(self.x)
-        n_samples = n_chains * self.n_draws
         x_next, next_key, samples, sampling = self.step(
             state,
             n_draws=self.n_draws,
             discard_steps=self.discard_steps,
             forward=batch.forward,
         )
-        x, logpsi, key = (a.reshape(n_samples, *a.shape[2:]) for a in samples)
-        sampling.update(n_chains=n_chains, n_draws=self.n_draws, n_samples=n_samples)
+        x, logpsi, key, logabs = samples
+        proposal, alpha, beta = self.proposal, self.alpha, self.beta
+        sampling.update(n_chains=len(self.x), n_draws=self.n_draws, n_samples=len(x), alpha=alpha)
 
-        ham = self.proposal if isinstance(self, HamSampler) else None
-        energy = ops.get("energy", ham)
-        unique = dict.fromkeys(ops.values())
-        if ham is not None:
-            unique[ham] = None
+        logr = jnp.where(alpha == 0, 0, alpha * logpsi.real)
+        operators = dict.fromkeys(ops.values())
+        if beta is not None:
+            operators[proposal] = None
+        energy = ops.get("energy", proposal)
         actions = {}
-        for stream_id, op in enumerate(unique, 1):
-            actions[op], moments, n_forward = op.contract(
+        for i, op in enumerate(operators, 1):
+            actions[op], moments, count = op.contract(
                 state,
                 x,
                 logpsi,
                 batch=batch,
                 key=key,
-                stream_id=0 if op is energy else stream_id,
-                alpha=self.alpha if op is ham else None,
+                stream_id=0 if op is energy else i,
+                alpha=alpha if op is proposal else None,
             )
-            sampling["n_forward"] += n_forward
-            if op is ham:
-                ham_moments = moments
+            sampling["n_forward"] += count
+            if moments is not None:
+                degree, logm = moments
+                logr = jnp.logaddexp(
+                    jnp.log1p(-beta) + jnp.log(degree) + logr, jnp.log(beta) + logm
+                )
 
-        if ham is None:
-            logr = 2 * logpsi.real
-        else:
-            sampling["alpha"] = self.alpha
-            logr, self.alpha = self.log_density(logpsi.real, *ham_moments)
-
-        self.x, self.key = x_next, next_key
-        return x, logpsi, logr, {name: actions[op] for name, op in ops.items()}, sampling
-
-
-@tree.register(
-    dynamic=("proposal", "x", "key", "alpha"),
-    static=("n_draws", "discard_steps", "adaptive"),
-)
-@dataclass(slots=True, eq=False, kw_only=True)
-class HamSampler(MCSampler):
-    """Propose moves along Hamiltonian connections and recycle both endpoints.
-
-    The chain density is proportional to `d(x) |ψ(x)|^α`, where `d(x)` is
-    the sum of outgoing proposal weights. A measurement picks either
-    endpoint with equal probability, independently of acceptance. The
-    measurement density accounts for this choice.
-    """
-
-    checkpoint_fields = ("x", "key", "alpha")
-
-    alpha: jax.Array
-    adaptive: bool
-
-    @classmethod
-    def init(
-        cls,
-        ham: Hamiltonian,
-        state: VState,
-        *,
-        alpha: float | None = None,
-        discard_steps: int = 16,
-        **kwargs: Any,
-    ) -> Self:
-        """Use `ham` for proposals and the initial `state` for thermalization.
-
-        Set `alpha` in [0, 2] for a fixed exponent. With `None`, the exponent
-        starts at 2 and adapts after each measurement. Pass `key`, chain
-        initialization and draw settings as in `MCSampler.init`.
-        """
-        if alpha is not None and not 0 <= alpha <= 2:
-            raise ValueError("alpha must be in [0, 2]")
-        return super(HamSampler, cls).init(
-            ham.sector,
-            state,
-            proposal=ham,
-            discard_steps=discard_steps,
-            adaptive=alpha is None,
-            alpha=jnp.asarray(2.0 if alpha is None else alpha, dtype=jnp.result_type(float)),
-            **kwargs,
+        record, sqrtw, residual = stats.statistics(
+            logpsi,
+            logr,
+            {name: actions[op] for name, op in ops.items()},
+            sampling,
+            n_coords=state.model.n_coords if optimize else 0,
         )
+        self.x, self.key = x_next, next_key
+        return record, x, sqrtw, residual, logabs
 
     @jax.jit
-    def log_density(
-        self, logabs: jax.Array, d: jax.Array, logm: jax.Array
-    ) -> tuple[jax.Array, jax.Array]:
-        """Return the current mixture log density and the next tempering exponent."""
+    def adapt(self, logabs: jax.Array, score: jax.Array) -> jax.Array:
+        """Minimize the second-moment bound at fixed wave function."""
         alpha = self.alpha
-        logd = jnp.log(d)
-        tempered = jnp.where(alpha == 0, 0, alpha * logabs)
-        logr = jnp.logaddexp(logd + tempered, logm) - jnp.log(2.0)
-        if not self.adaptive:
-            return logr, alpha
+        lo, hi = logabs.min(), logabs.max()
+        peak = score.max()
+        valid = jnp.isfinite(lo) & jnp.isfinite(hi) & (lo < hi) & jnp.isfinite(peak) & (peak > 0)
+        logabs = jnp.where(valid, logabs, 0) - jnp.where(valid, hi, 0)
+        logs = jnp.log(jnp.where(valid, score, 1))
 
-        logw_adapt = logd - logr
-        logz2 = logsumexp(logw_adapt + 2 * logabs)
-        radius = jnp.log(jnp.asarray(2, dtype=alpha.dtype))
-
-        def bisect(_: jax.Array, bounds: tuple) -> tuple:
+        def bisect(_, bounds):
             low, high = bounds
-            mid = 0.5 * (low + high)
-            distance = (
-                logsumexp(logw_adapt + mid * logabs)
-                + logsumexp(logw_adapt + (4 - mid) * logabs)
-                - 2 * logz2
-            )
-            outside = distance > radius
-            return jnp.where(outside, mid, low), jnp.where(outside, high, mid)
+            mid = (low + high) * 0.5
+            z = (mid - alpha) * logabs
+            grad = (jax.nn.softmax(z) - jax.nn.softmax(logs - z)) @ logabs
+            return jnp.where(grad < 0, mid, low), jnp.where(grad < 0, high, mid)
 
-        _, alpha_target = jax.lax.fori_loop(
-            0, 32, bisect, (jnp.zeros_like(alpha), jnp.full_like(alpha, 2))
+        low, high = jax.lax.fori_loop(
+            0, 24, bisect, (jnp.zeros_like(alpha), jnp.full_like(alpha, 2))
         )
-        # At alpha=0, zero amplitudes contribute to Z0 but not positive moments.
-        distance = logsumexp(logw_adapt) + logsumexp(logw_adapt + 4 * logabs) - 2 * logz2
-        alpha_target = jnp.where(distance <= radius, 0, alpha_target)
-        alpha_new = jnp.where(alpha_target >= alpha, alpha_target, 0.5 * (alpha + alpha_target))
-        # A draw with zero sampled norm carries no tempering information.
-        return logr, jnp.where(logz2 == -jnp.inf, alpha, alpha_new)
+        return jnp.where(valid, jnp.where(low == 0, low, high), alpha)

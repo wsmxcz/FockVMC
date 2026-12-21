@@ -1,5 +1,5 @@
 from .base import Sampler
 from .exact import ExactSampler
-from .mcmc import HamSampler, MCSampler
+from .mcmc import MCSampler
 
-__all__ = ("ExactSampler", "HamSampler", "MCSampler", "Sampler")
+__all__ = ("ExactSampler", "MCSampler", "Sampler")

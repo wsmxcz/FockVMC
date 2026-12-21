@@ -11,7 +11,7 @@ Use `ops` for additional observables in the same sector.
 
 ::: fvmc.operator.Coulomb
     options:
-      members: [pyscf]
+      members: [pyscf, excitations]
 
 ```python
 from fvmc.operator import Coulomb, S2

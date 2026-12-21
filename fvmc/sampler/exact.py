@@ -9,6 +9,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 from ..operator.base import Operator
+from ..utils import stats
 from ..utils.batch import Batch
 from ..vstate import VState
 from .base import Sampler
@@ -27,7 +28,12 @@ class ExactSampler(Sampler):
         self.x = jnp.asarray(self.x, dtype=jnp.int32)
 
     def measure(
-        self, state: VState, ops: Mapping[str, Operator], *, batch: Batch = Batch()
+        self,
+        state: VState,
+        ops: Mapping[str, Operator],
+        *,
+        batch: Batch = Batch(),
+        optimize: bool = False,
     ) -> tuple:
         """Apply each distinct projected matrix once on the fixed basis."""
         logpsi, n_forward = state.evaluate(self.x, size=batch.forward)
@@ -45,10 +51,11 @@ class ExactSampler(Sampler):
                 self.matrices[op] = op.matrix(self.x, conns=batch.conns)
             actions[op] = (self.matrices[op] @ psi)[:, None], logscale
         sampling = {"n_chains": 0, "n_samples": len(self.x), "n_forward": n_forward}
-        return (
-            self.x,
+        record, sqrtw, residual = stats.statistics(
             logpsi,
             np.zeros_like(logpsi.real),
             {name: actions[op] for name, op in ops.items()},
             sampling,
+            n_coords=state.model.n_coords if optimize else 0,
         )
+        return record, self.x, sqrtw, residual, None

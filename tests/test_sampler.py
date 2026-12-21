@@ -6,8 +6,7 @@ from fvmc import Batch, VState
 from fvmc.hilbert import FermionSector, SpinSector
 from fvmc.model import RBM
 from fvmc.operator import Hubbard, SpinHamiltonian
-from fvmc.sampler import HamSampler, MCSampler
-from fvmc.utils import stats
+from fvmc.sampler import MCSampler
 
 
 def test_importance_sampling():
@@ -27,19 +26,16 @@ def test_importance_sampling():
     psi = 1.0 + occ
     born = psi**2 / np.sum(psi**2)
     lookup = {tuple(x): i for i, x in enumerate(basis)}
-    for proposal, alpha in ((sector, 2.0), (ham, 1.0)):
-        rho = r = psi**2
+    for alpha, beta in ((2.0, None), (1.0, None), (1.0, 0.0), (1.0, 0.25), (1.0, 0.5), (1.0, 1.0)):
+        proposal = sector if beta is None else ham
+        rho = r = psi**alpha
         if proposal is ham:
             rho = d * psi**alpha
-            r = 0.5 * (rho + wxy @ psi**alpha)
+            r = (1 - beta) * rho + beta * (wxy @ psi**alpha)
         x = np.repeat(basis, 128 * np.rint(rho).astype(int), axis=0)
         args = {"x": x, "key": jax.random.key(1), "thermal_steps": 0, "discard_steps": 0}
-        sampler = (
-            HamSampler.init(ham, state, alpha=alpha, **args)
-            if proposal is ham
-            else MCSampler.init(sector, state, **args)
-        )
-        samples, logpsi, logr, _, _ = sampler.measure(state, {})
+        sampler = MCSampler.init(proposal, state, alpha=alpha, beta=beta, **args)
+        _, samples, sqrtw, _, _ = sampler.measure(state, {"energy": ham}, optimize=True)
 
         # Independent chains start at equilibrium; no burn-in or time-series fit.
         for data, ref in ((sampler.x, rho), (samples, r)):
@@ -48,15 +44,9 @@ def test_importance_sampling():
             freq = np.bincount(index, minlength=len(basis)) / len(x)
             error = 6 * np.sqrt(p * (1 - p) / len(x)) + 1 / len(x)
             np.testing.assert_array_less(np.abs(freq - p), error)
-        np.testing.assert_allclose(
-            logr,
-            np.log(r[index]) - 0.5 * alpha * np.log(2),
-            atol=1e-12,
-        )
-
-        logpsi, logr = map(np.asarray, (logpsi, logr))
-        w = np.exp(2 * logpsi.real - logr)
+        w = psi[index] ** 2 / r[index]
         w /= w.sum()
+        np.testing.assert_allclose(sqrtw**2, w, atol=1e-12)
         ref = born @ occ
         mean = w @ occ[index]
         error = 6 * np.sqrt(np.sum(w**2 * (occ[index] - ref) ** 2)) + 1 / len(x)
@@ -69,20 +59,19 @@ def test_chain_jackknife():
     ham = SpinHamiltonian(sector, [[0, 1], [1, 2]], 1.0)
     basis = sector.enumerate()
     state = VState.init(RBM(), basis, key=jax.random.key(0))
-    sampler = HamSampler.init(
-        ham, state, x=basis, key=jax.random.key(2), thermal_steps=0, n_draws=6
-    )
+    sampler = MCSampler.init(ham, state, x=basis, key=jax.random.key(2), thermal_steps=0, n_draws=6)
     ops = {"energy": ham}
     batch = Batch(forward=4, conns=8)
-    _, logpsi, logr, actions, sampling = sampler.measure(state, ops, batch=batch)
-    result, _, _ = stats.statistics(logpsi, logr, actions, sampling)
+    result, samples, sqrtw, _, _ = sampler.measure(state, ops, batch=batch, optimize=True)
     info = result["sampling"]
     assert info["n_samples"] == info["n_draws"] * info["n_chains"] == 6 * len(basis)
-    np.testing.assert_allclose(info["acceptance_rate"], sampling["n_accept"] / info["n_samples"])
+    assert 0 <= info["acceptance_rate"] <= 1
 
-    value, logscale = actions["energy"]
-    psi = np.exp(logpsi - logr / 2)
-    action = np.asarray(value[:, 0]) * np.exp(logscale - logr / 2)
+    lookup = {tuple(x): i for i, x in enumerate(np.asarray(basis))}
+    rows = [lookup[tuple(x)] for x in np.asarray(samples)]
+    amplitudes = np.exp(np.asarray(state(basis)))
+    action = (ham.matrix(basis) @ amplitudes)[rows] * np.asarray(sqrtw) / np.abs(amplitudes[rows])
+    psi = amplitudes[rows] * np.asarray(sqrtw) / np.abs(amplitudes[rows])
     index = np.tile(np.arange(len(basis)), sampler.n_draws)
     means, variances = [], []
     for i in range(-1, len(basis)):

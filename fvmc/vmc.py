@@ -7,12 +7,11 @@ from time import perf_counter
 from typing import Any, Self
 
 import jax
-import jax.numpy as jnp
-import optax
 
 from .operator.base import Hamiltonian, Operator
+from .optimizer import Optimizer
 from .sampler import Sampler
-from .utils import Logger, checkpoint, stats
+from .utils import Logger, checkpoint
 from .utils.batch import Batch
 from .vstate import VState
 
@@ -33,8 +32,7 @@ def expect(
     elapsed seconds (`time_step`) and sampling diagnostics (`sampling`).
     """
     start = perf_counter()
-    _, *data = sampler.measure(state, ops, batch=batch)
-    record, _, _ = stats.statistics(*data)
+    record, *_ = sampler.measure(state, ops, batch=batch)
     return {"step": step, "time_step": perf_counter() - start, **record}
 
 
@@ -45,7 +43,7 @@ class VMC:
     state: VState
     sampler: Sampler
     ops: Mapping[str, Operator]
-    optimizer: optax.GradientTransformationExtraArgs
+    optimizer: Optimizer
     opt_state: Any
     batch: Batch = Batch()
     n_steps: int = 0
@@ -56,12 +54,12 @@ class VMC:
         state: VState,
         ham: Hamiltonian,
         sampler: Sampler,
-        optimizer: optax.GradientTransformationExtraArgs,
+        optimizer: Optimizer,
         *,
         ops: Mapping[str, Operator] | None = None,
         batch: Batch = Batch(),
     ) -> Self:
-        """Start at step zero with the supplied state, sampler and Optax transformation.
+        """Start at step zero with the supplied state, sampler and optimizer.
 
         The Hamiltonian `ham` is measured as `energy`. Use `ops` to include
         additional observables by name. Each update replaces `state.params`.
@@ -77,31 +75,6 @@ class VMC:
             batch,
         )
 
-    @staticmethod
-    @jax.jit(static_argnames=("optimizer", "backward"))
-    def update(
-        state: VState,
-        opt_state: Any,
-        x: jax.Array,
-        sqrtw: jax.Array,
-        residual: jax.Array,
-        optimizer: optax.GradientTransformationExtraArgs,
-        backward: int | None,
-    ) -> tuple[Any, Any]:
-        """Apply one Optax transformation with the current parameters."""
-        # Log derivatives are undefined at nodes, even when multiplied by zero.
-        x = jnp.where(sqrtw[:, None] > 0, x, x[jnp.argmax(sqrtw)])
-        updates, opt_state = optimizer.update(
-            residual,
-            opt_state,
-            state.params,
-            model=state.model,
-            x=x,
-            sqrtw=sqrtw,
-            backward=backward,
-        )
-        return optax.apply_updates(state.params, updates), opt_state
-
     def step(self) -> dict[str, Any]:
         """Measure the current state, update the parameters and increment `n_steps`.
 
@@ -109,15 +82,19 @@ class VMC:
         `step` identifies the parameters used for measurement, before the update.
         """
         start = perf_counter()
-        state = self.state
-        x, *data = self.sampler.measure(state, self.ops, batch=self.batch)
-        record, sqrtw, residual = stats.statistics(*data, n_coords=state.model.n_coords)
-        del data
-        state.params, self.opt_state = self.update(
-            state, self.opt_state, x, sqrtw, residual, self.optimizer, self.batch.backward
+        state, sampler = self.state, self.sampler
+        record, x, sqrtw, residual, logabs = sampler.measure(
+            state, self.ops, batch=self.batch, optimize=True
         )
+        state.params, self.opt_state, score = self.optimizer.update(
+            state, self.opt_state, x, sqrtw, residual, backward=self.batch.backward
+        )
+        alpha = None
+        if logabs is not None:
+            alpha = sampler.adapt(logabs, score)
+            sampler.alpha = alpha
 
-        jax.block_until_ready((state.params, self.opt_state))
+        jax.block_until_ready((state.params, self.opt_state, alpha))
         step = self.n_steps
         self.n_steps += 1
         return {"step": step, "time_step": perf_counter() - start, **record}

@@ -96,6 +96,7 @@ draw counts as one accepted sample in its own chain.
 ```python
 from fvmc import Batch
 from fvmc.sampler import Sampler
+from fvmc.utils import stats
 
 
 @dataclass
@@ -106,7 +107,7 @@ class UniformSampler(Sampler):
 
     checkpoint_fields = ("key",)
 
-    def measure(self, state, ops, *, batch=Batch()):
+    def measure(self, state, ops, *, batch=Batch(), optimize=False):
         self.key, key = jax.random.split(self.key)
         n = self.n_samples
         x = self.sector.random(n, key=key)
@@ -121,7 +122,11 @@ class UniformSampler(Sampler):
             n_chains=n, n_draws=1, n_samples=n, n_accept=n,
             n_forward=n_forward,
         )
-        return x, logpsi, jnp.zeros_like(logpsi.real), actions, sampling
+        record, sqrtw, residual = stats.statistics(
+            logpsi, jnp.zeros_like(logpsi.real), actions, sampling,
+            n_coords=state.model.n_coords if optimize else 0,
+        )
+        return record, x, sqrtw, residual, None
 ```
 
 The [measurement](conventions.md#measurement-weights) uses the same `x` and
@@ -144,7 +149,7 @@ from fvmc import VMC
 from fvmc.optimizer import minsr
 
 sampler = UniformSampler(sector, sample_key, n_samples=128)
-optimizer = optax.chain(minsr(), optax.scale_by_learning_rate(0.03))
+optimizer = minsr(optax.sgd(0.03))
 vmc = VMC.init(state, ham, sampler, optimizer)
 record = vmc.step()
 energy = record["obs"]["energy"]

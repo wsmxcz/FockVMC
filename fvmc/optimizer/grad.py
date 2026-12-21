@@ -7,24 +7,28 @@ import jax.numpy as jnp
 import optax
 from numpy.typing import DTypeLike
 
-from ..model import Model
 from ..utils.batch import chunk
+from ..vstate import VState
+from .base import Optimizer
 
 
-def grad(*, dtype: DTypeLike | None = None) -> optax.GradientTransformationExtraArgs:
-    """Compute the energy gradient with respect to the real parameters."""
+def grad(tx: optax.GradientTransformation, *, dtype: DTypeLike | None = None) -> Optimizer:
+    """Apply the Optax transformation to the real-parameter energy gradient."""
     dtype = jnp.result_type(dtype or float)
 
-    def update_fn(
-        residual: jax.Array,
-        opt_state: optax.EmptyState,
-        params: Any,
-        *,
-        model: Model,
+    @jax.jit(static_argnames="backward")
+    def update(
+        state: VState,
+        opt_state: Any,
         x: jax.Array,
         sqrtw: jax.Array,
+        residual: jax.Array,
+        *,
         backward: int | None = None,
-    ) -> tuple[Any, optax.EmptyState]:
+    ) -> tuple[Any, Any, jax.Array]:
+        # Log derivatives are undefined at nodes.
+        x = jnp.where(sqrtw[:, None] > 0, x, x[jnp.argmax(sqrtw)])
+        model, params = state.model, state.params
         n_samples = len(x)
         size = min(n_samples, backward or n_samples) or 1
         cotangent = 2 * sqrtw[:, None] * residual
@@ -45,7 +49,10 @@ def grad(*, dtype: DTypeLike | None = None) -> optax.GradientTransformationExtra
             return jax.tree.map(lambda a, g: a + g.astype(dtype), total, batch_grad)
 
         total = optax.tree.zeros_like(params, dtype=dtype)
-        gradient = jax.lax.fori_loop(0, (n_samples + size - 1) // size, step, total)
-        return optax.tree.cast_like(gradient, params), opt_state
+        direction = jax.lax.fori_loop(0, (n_samples + size - 1) // size, step, total)
+        direction = optax.tree.cast_like(direction, params)
+        score = sqrtw**2 * jnp.sum(residual**2, axis=1)
+        updates, tx_state = tx.update(direction, opt_state, params)
+        return optax.apply_updates(params, updates), tx_state, score
 
-    return optax.GradientTransformationExtraArgs(optax.init_empty_state, update_fn)
+    return Optimizer(tx.init, update)

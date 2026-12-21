@@ -28,7 +28,8 @@ class Operator:
 
         `pos` and `val` have shape `(B, K, R)` for B configurations, K connections
         and R replacements. `coeff` has shape `(B, K)` and vanishes for forbidden
-        transitions. The sector supplies the fermionic sign.
+        transitions. The sector supplies the fermionic sign. Operators with specialized
+        connection storage can override elements, contract and propose directly.
         """
         raise NotImplementedError
 
@@ -119,9 +120,7 @@ class Operator:
         limit = n_samples if batch.conns is None else max(1, batch.conns // width)
         n_windows = (n_samples + limit - 1) // limit
         size = (n_samples + n_windows - 1) // n_windows
-        capacity = size * width
-        if batch.forward is not None:
-            capacity = min(capacity, batch.forward)
+        capacity = min(batch.forward or size * width, size * width)
         slots = jnp.arange(capacity, dtype=jnp.int32)
 
         def window(start):
@@ -129,22 +128,23 @@ class Operator:
             pos, val, coeff = self.conns(x_batch)
             if n_samples % size:
                 coeff = jnp.where((start + jnp.arange(size) < n_samples)[:, None], coeff, 0)
-            active = coeff != 0
+            active = (coeff != 0).ravel()
 
             # Compact row-major addresses without expanding the replacement arrays.
             end = jnp.cumsum(active, dtype=jnp.int32)
-            target = jnp.where(active.ravel(), end - 1, active.size)
+            target = jnp.where(active, end - 1, active.size)
             flat = jnp.arange(active.size, dtype=jnp.int32)
             selected = jnp.zeros_like(flat).at[target].set(flat, mode="drop")
             count = end[-1]
             steps = (count + capacity - 1) // capacity
 
-            def reduce(j, acc):
+            def consume(j, acc):
                 action, logscale, moment = acc
-                take = j * capacity + slots
-                row, term = divmod(selected[jnp.minimum(take, count - 1)], width)
+                index = j * capacity + slots
+                valid = index < count
+                row, term = divmod(selected[jnp.minimum(index, count - 1)], width)
                 y, sign = self.sector.excite(x_batch[row], pos[row, term], val[row, term])
-                logpsi_y = jnp.where(take < count, state(y), -jnp.inf)
+                logpsi_y = jnp.where(valid, state(y), -jnp.inf)
                 peak = jnp.maximum(
                     logscale, jax.ops.segment_max(logpsi_y.real, row, size, indices_are_sorted=True)
                 )
@@ -152,12 +152,14 @@ class Operator:
                 delta = logscale - shift
                 logpsi_y -= shift[row]
                 psi = jnp.exp(logpsi_y)
+                if real:
+                    psi = psi.real
                 coeff_y = coeff[row, term]
                 action = action * jnp.exp(delta) + jax.ops.segment_sum(
-                    coeff_y * sign * (psi.real if real else psi), row, size, indices_are_sorted=True
+                    coeff_y * sign * psi, row, size, indices_are_sorted=True
                 )
                 if alpha is not None:
-                    weight = jnp.where(take < count, jnp.abs(coeff_y), 0)
+                    weight = jnp.where(valid, jnp.abs(coeff_y), 0)
                     power = jnp.where(alpha == 0, 0, alpha * logpsi_y.real)
                     factor = jnp.exp(jnp.where(alpha == 0, 0, alpha * delta))
                     moment = moment * factor + jax.ops.segment_sum(
@@ -170,13 +172,11 @@ class Operator:
                 size, dtype=jnp.result_type(diag, coeff, logpsi_x.real if real else logpsi_x)
             )
             peak = jnp.full_like(logpsi_x.real, -jnp.inf)
-            moment = (
-                None
-                if alpha is None
-                else jnp.zeros(size, dtype=jnp.result_type(action.real, alpha))
-            )
+            moment = None
+            if alpha is not None:
+                moment = jnp.zeros(size, dtype=jnp.result_type(action.real, alpha))
             action, peak, moment = jax.lax.fori_loop(
-                jnp.int32(0), steps, reduce, (action, peak, moment)
+                jnp.int32(0), steps, consume, (action, peak, moment)
             )
             moments = None
             if alpha is not None:
@@ -188,11 +188,11 @@ class Operator:
             shift = jnp.where(logscale == -jnp.inf, 0, logscale)
             psi = jnp.exp(logpsi_x - shift)
             action = action * jnp.exp(peak - shift) + diag * (psi.real if real else psi)
-            return (action, logscale, moments), steps * capacity
+            return ((action[:, None], logscale), moments), steps * capacity
 
         output, forward_counts = jax.lax.map(window, jnp.arange(n_windows, dtype=jnp.int32) * size)
-        action, logscale, moments = jax.tree.map(lambda a: a.reshape(-1)[:n_samples], output)
-        return (action[:, None], logscale), moments, forward_counts.sum()
+        action, moments = jax.tree.map(lambda a: a.reshape((-1,) + a.shape[2:])[:n_samples], output)
+        return action, moments, forward_counts.sum()
 
 
 class Hamiltonian(Operator):
@@ -201,8 +201,8 @@ class Hamiltonian(Operator):
     __slots__ = ()
 
     @jax.jit
-    def propose(self, key: jax.Array, x: jax.Array) -> tuple[jax.Array, jax.Array]:
-        """Return updated keys and one proposed configuration per row.
+    def propose(self, key: jax.Array, x: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+        """Return keys, proposed configurations and zero MH correction.
 
         The proposal weight is the sum of absolute term coefficients connecting
         the two configurations. Isolated configurations stay fixed.
@@ -210,7 +210,7 @@ class Hamiltonian(Operator):
         key, draw_key = jax.vmap(jax.random.split, out_axes=1)(key)
         pos, val, coeff = self.conns(x)
         if not coeff.shape[1]:
-            return key, x
+            return key, x, 0.0
         cumw = jnp.cumsum(jnp.abs(coeff), axis=1)
         degree = cumw[:, -1]
         u = jax.vmap(lambda k: jax.random.uniform(k, (), dtype=degree.dtype))(draw_key)
@@ -219,4 +219,4 @@ class Hamiltonian(Operator):
         term = jnp.where(degree > 0, term, 0)
         idx = jnp.arange(len(x), dtype=jnp.int32)
         y, _ = self.sector.excite(x, pos[idx, term], val[idx, term])
-        return key, jnp.where((degree > 0)[:, None], y, x)
+        return key, jnp.where((degree > 0)[:, None], y, x), 0.0

@@ -23,14 +23,15 @@ exchange[:, 2, 2] = -4
 field = np.tile([-2.0, 0.0, 0.0], (ring.n_sites, 1))
 ham = SpinHamiltonian(sector, ring.bond, j=exchange, field=field)
 
-model = Jastrow(dtype=jnp.float32)
-path = "runs/exact/jastrow"
-
+init_key = jax.random.key(0)
 x = sector.enumerate()
-state = VState.init(model, x, key=jax.random.key(0))
-sampler = ExactSampler(x)
+model = Jastrow(dtype=jnp.float32)
+state = VState.init(model, x, key=init_key)
 
-optimizer = optax.chain(minsr(), optax.scale_by_learning_rate(0.03))
+sampler = ExactSampler(x)
+optimizer = minsr(optax.sgd(0.03))
+
+path = "runs/exact/jastrow"
 vmc = VMC.init(state, ham, sampler, optimizer)
 vmc.run(1000, path=path)
 

@@ -28,8 +28,9 @@ amplitude has phase $\pi$. A node is represented by `-inf + 0j`.
 ## Operator actions
 
 For $O_{xy}=\langle x|O|y\rangle$, `diag(x)` gives the diagonal.
-`conns(x)` describes $K$ candidate connections per row, each with
-$R$ replacements.
+For explicit connections, `conns(x)` describes $K$ candidates per row, each
+with $R$ replacements. `Coulomb.excitations(size=...)` instead enumerates
+blocks of single and double excitations with shared orbital indices.
 
 | Array | Shape | Meaning |
 |---|---|---|
@@ -44,10 +45,13 @@ of the stochastic contraction on the same scale.
 
 ## Measurement weights
 
-`Sampler.measure` returns `(x, logpsi, logr, actions, sampling)`.
-Row $i$ of `x`, `logpsi`, `logr` and each operator action must describe
-the same configuration. For two draws from three chains the flattened
-order is
+`Sampler.measure` returns `(record, x, sqrtw, residual, logabs)`.
+With `optimize=True`, `sqrtw` and `residual` feed the optimizer.
+`logabs` contains the log magnitudes at the source of each transition
+for adaptive tempering, or `None`.
+When computing statistics, row $i$ of `x`, `logpsi`, `logr` and each
+operator action must describe the same measured configuration. For two
+draws from three chains the flattened order is
 
 ```text
 draw     0  0  0  1  1  1

@@ -240,11 +240,11 @@ class Coulomb(Hamiltonian):
         return vir, diag, singles, tuple(indices)
 
     @jax.jit
-    def propose(self, key: jax.Array, x: jax.Array) -> tuple[jax.Array, jax.Array]:
-        """Draw a single or double excitation from the screened Hamiltonian graph."""
+    def propose(self, key: jax.Array, x: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+        """Draw a screened single or double excitation with zero MH correction."""
         n_configs, n_singles = len(x), len(self.singles)
         if not n_singles:
-            return key, x
+            return key, x, 0.0
         idx = jnp.arange(n_configs, dtype=jnp.int32)
         vir, _, singles, indices = self.prepare(x)
 
@@ -283,15 +283,19 @@ class Coulomb(Hamiltonian):
             rank = jnp.where(mask, particles[second], rank)
             offset += i.shape[1]
         y, _ = self.sector.excite(x, pos, vir[row, rank])
-        return key, jnp.where(cumw[:, -1, None] > 0, y, x)
+        return key, jnp.where(cumw[:, -1, None] > 0, y, x), 0.0
 
-    def conns(self, *, size: int | None) -> tuple[int, int, int, Callable]:
-        """Return tile width, tile count, candidate count per row and the tile kernel."""
+    def excitations(self, *, size: int | None) -> tuple[int, int, int, Callable]:
+        """Return block width, block count, excitations per row and a block evaluator.
+
+        `block(singles, indices, i)` returns occupied slots, virtual ranks
+        and coefficients. All rows share the same excitation templates.
+        """
         shapes = [(len(self.singles), 1)]
         shapes.extend((len(i), len(a)) for _, group in self.doubles for i, a in group)
         width = int(np.max(shapes))
         if size is not None:
-            # Round down so a tile fits the connection budget.
+            # Round down so a block fits the connection budget.
             width = 1 << (min(width, size).bit_length() - 1)
         lengths = np.prod(shapes, axis=1)
         starts = np.cumulative_sum(
@@ -299,9 +303,9 @@ class Coulomb(Hamiltonian):
         )
 
         @jax.jit
-        def tile(ham, singles, indices, block):
-            channel = jnp.sum(block >= starts[1:-1], dtype=jnp.int32)
-            offset = (block - jnp.asarray(starts)[channel]) * width
+        def block(ham, singles, indices, index):
+            channel = jnp.sum(index >= starts[1:-1], dtype=jnp.int32)
+            offset = (index - jnp.asarray(starts)[channel]) * width
             term = offset + jnp.arange(width, dtype=jnp.int32)
 
             def single():
@@ -321,7 +325,7 @@ class Coulomb(Hamiltonian):
                 )
             return jax.lax.switch(channel, branches)
 
-        return width, int(starts[-1]), int(lengths.sum()), partial(tile, self)
+        return width, int(starts[-1]), int(lengths.sum()), partial(block, self)
 
     def elements(
         self,
@@ -332,11 +336,11 @@ class Coulomb(Hamiltonian):
         """Yield (row, y, coeff) for signed single and double excitations."""
         if not len(self.singles):
             return
-        width, n_blocks, _, tile = self.conns(size=size)
+        width, n_blocks, _, block = self.excitations(size=size)
         for x, slc in stream(basis, size=None if size is None else size // width):
             vir, _, singles, indices = self.prepare(x)
-            for block in range(n_blocks):
-                pos, rank, coeff = tile(singles, indices, np.int32(block))
+            for i in range(n_blocks):
+                pos, rank, coeff = block(singles, indices, np.int32(i))
                 coeff = np.asarray(coeff)
                 flat = np.flatnonzero(coeff).astype(np.int32)
                 if len(flat):
@@ -377,16 +381,13 @@ class Coulomb(Hamiltonian):
         if not self.eps:
             key = None
         if not len(self.singles):
-            moments = (
-                None
-                if alpha is None
-                else (jnp.zeros_like(logpsi.real), jnp.full_like(logpsi.real, -jnp.inf))
-            )
             phase = jnp.cos(logpsi.imag) if real else jnp.exp(1j * logpsi.imag)
+            moments = None
+            if alpha is not None:
+                moments = jnp.zeros_like(logpsi.real), jnp.full_like(logpsi.real, -jnp.inf)
             return ((self.diag(x) * phase)[:, None], logpsi.real), moments, jnp.asarray(0)
 
-        width, n_blocks, total, tile = self.conns(size=batch.conns)
-        # Balance windows to avoid a nearly empty last block.
+        width, n_blocks, total, block = self.excitations(size=batch.conns)
         limit = n_samples if batch.conns is None else batch.conns // width
         n_windows = (n_samples + limit - 1) // limit
         size = (n_samples + n_windows - 1) // n_windows
@@ -399,15 +400,15 @@ class Coulomb(Hamiltonian):
                 keys = jax.vmap(jax.random.fold_in, in_axes=(0, None))(keys, stream_id)
             vir, diag, singles, indices = self.prepare(x_batch)
 
-            def advance(block, data):
-                acc, tail, seen = data
-                positions, ranks, coeffs = tile(singles, indices, block)
+            def advance(i, carry):
+                acc, tail, seen = carry
+                positions, ranks, coeffs = block(singles, indices, i)
                 if keys is None:
                     active = coeffs != 0
                 else:
                     u = jax.vmap(
                         lambda key: jax.random.uniform(
-                            jax.random.fold_in(key, block), (width,), coeffs.dtype
+                            jax.random.fold_in(key, i), (width,), coeffs.dtype
                         )
                     )(keys)
                     active = jnp.abs(coeffs) > self.eps * u
@@ -436,7 +437,7 @@ class Coulomb(Hamiltonian):
                     )
 
                 def consume(j, acc):
-                    action, noise, logscale, moments = acc
+                    action, logscale, noise, degree, moment = acc
                     offset = j * capacity
                     valid = offset + slots < count
                     row, pos, rank, coeff = take(offset)
@@ -463,19 +464,17 @@ class Coulomb(Hamiltonian):
                     )
 
                     if alpha is not None:
-                        degree, moment = moments
-                        w = jnp.where(valid & (weight >= self.eps), weight, 0)
+                        weight = jnp.where(valid & (weight >= self.eps), weight, 0)
                         power = jnp.where(alpha == 0, 0, alpha * logpsi_y.real)
                         factor = jnp.exp(jnp.where(alpha == 0, 0, alpha * delta))
-                        degree += jax.ops.segment_sum(w, row, size)
+                        degree += jax.ops.segment_sum(weight, row, size)
                         moment = moment * factor + jax.ops.segment_sum(
-                            w * jnp.exp(power), row, size
+                            weight * jnp.exp(power), row, size
                         )
-                        moments = degree, moment
-                    return action, noise, peak, moments
+                    return action, peak, noise, degree, moment
 
                 # Flush the shared tail once, after all channels in the window.
-                last = block == n_blocks - 1
+                last = i == n_blocks - 1
                 steps = (count + jnp.where(last, capacity - 1, 0)) // capacity
                 acc = jax.lax.fori_loop(jnp.int32(0), steps, consume, acc)
                 return acc, take(steps * capacity), seen + end[-1]
@@ -483,21 +482,21 @@ class Coulomb(Hamiltonian):
             action = jnp.zeros(
                 size, dtype=jnp.result_type(diag, logpsi_x.real if real else logpsi_x)
             )
+            peak = jnp.full_like(logpsi_x.real, -jnp.inf)
             noise = None if keys is None else jnp.zeros_like(action.real)
-            moments = None
+            degree = moment = None
             if alpha is not None:
-                moment = jnp.zeros(size, dtype=jnp.result_type(action.real, alpha))
-                moments = moment, moment
-            acc = action, noise, jnp.full(size, -jnp.inf, logpsi.real.dtype), moments
+                degree = moment = jnp.zeros(size, dtype=jnp.result_type(action.real, alpha))
+            acc = action, peak, noise, degree, moment
             pos = jnp.zeros((capacity, self.singles.shape[-1]), jnp.int32)
             tail = (slots, pos, pos, jnp.zeros(capacity, self.h.dtype))
             acc, _, count = jax.lax.fori_loop(
                 jnp.int32(0), jnp.int32(n_blocks), advance, (acc, tail, jnp.asarray(0))
             )
 
-            action, noise, peak, moments = acc
+            action, peak, noise, degree, moment = acc
+            moments = None
             if alpha is not None:
-                degree, moment = moments
                 moments = degree, jnp.log(moment) + jnp.where(alpha == 0, 0, alpha * peak)
 
             # The diagonal contributes to Hψ but not to the proposal measure.
@@ -509,7 +508,8 @@ class Coulomb(Hamiltonian):
             value = action[:, None]
             if noise is not None:
                 value = jnp.stack((action, jnp.sqrt(noise) * factor), axis=1)
-            return ((value, logscale), moments), (count + capacity - 1) // capacity * capacity
+            steps = (count + capacity - 1) // capacity
+            return ((value, logscale), moments), steps * capacity
 
         output, forward_counts = jax.lax.map(window, jnp.arange(n_windows, dtype=jnp.int32) * size)
         action, moments = jax.tree.map(lambda a: a.reshape((-1,) + a.shape[2:])[:n_samples], output)

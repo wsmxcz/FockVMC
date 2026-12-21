@@ -5,8 +5,9 @@ and optional imaginary coordinates. sqrtw @ residual is zero. The factor
 of two belongs to the optimizer.
 """
 
+from .base import Optimizer
 from .grad import grad
 from .minsr import minsr
 from .sr import sr
 
-__all__ = ("grad", "minsr", "sr")
+__all__ = ("Optimizer", "grad", "minsr", "sr")

@@ -36,7 +36,7 @@ def sr(
         residual: jax.Array,
         *,
         backward: int | None = None,
-    ) -> tuple[Any, Any, jax.Array]:
+    ) -> tuple[Any, Any]:
         # Log derivatives are undefined at nodes.
         x = jnp.where(sqrtw[:, None] > 0, x, x[jnp.argmax(sqrtw)])
         guess, tx_state = opt_state
@@ -62,8 +62,7 @@ def sr(
         tol = 1.0e-4 if dtype == jnp.float32 else 1.0e-8
         direction, _ = jsp_sparse.cg(metric, rhs, x0=guess, tol=tol, atol=0, maxiter=64)
         direction = optax.tree.cast_like(direction, params)
-        score = sqrtw**2 * jnp.sum(residual**2, axis=1)
         updates, tx_state = tx.update(direction, tx_state, params)
-        return optax.apply_updates(params, updates), (direction, tx_state), score
+        return optax.apply_updates(params, updates), (direction, tx_state)
 
     return Optimizer(init, update)

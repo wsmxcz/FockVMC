@@ -36,21 +36,8 @@ def test_sr_direction(dtype):
     metric = tangent.T @ tangent + shift * np.eye(vector.size)
     ref = np.linalg.solve(metric, 2 * tangent.T @ residual.ravel())
 
-    for method, optimizer in (
-        ("SR", sr(optax.identity(), shift=shift)),
-        ("MinSR", minsr(optax.identity(), shift=shift, mu=0)),
-    ):
-        updated, _, score = optimizer.update(
+    for optimizer in (sr(optax.identity(), shift=shift), minsr(optax.identity(), shift=shift, mu=0)):
+        updated, _ = optimizer.update(
             state, optimizer.init(params), x, sqrtw, residual, backward=3
         )
-        assert score.shape == w.shape and jnp.all(score >= 0)
         np.testing.assert_allclose(ravel_pytree(updated)[0] - vector, ref, atol=1e-7)
-
-        if method == "MinSR":
-            # Compare MinSR contributions with the explicit centered Jacobian.
-            coeff = (2 * residual.ravel() - tangent @ ref) / shift
-            terms = jnp.einsum(
-                "icp,ic->ip", tangent.reshape(jac.shape), coeff.reshape(residual.shape)
-            )
-            expected = jnp.sum((terms - w[:, None] * ref) ** 2, axis=1)
-            np.testing.assert_allclose(score, expected, atol=1e-8)

@@ -35,7 +35,7 @@ def test_importance_sampling():
         x = np.repeat(basis, 128 * np.rint(rho).astype(int), axis=0)
         args = {"x": x, "key": jax.random.key(1), "thermal_steps": 0, "discard_steps": 0}
         sampler = MCSampler.init(proposal, state, alpha=alpha, beta=beta, **args)
-        _, samples, sqrtw, _, _ = sampler.measure(state, {"energy": ham}, optimize=True)
+        _, samples, sqrtw, _ = sampler.measure(state, {"energy": ham}, optimize=True)
 
         # Independent chains start at equilibrium; no burn-in or time-series fit.
         for data, ref in ((sampler.x, rho), (samples, r)):
@@ -62,7 +62,7 @@ def test_chain_jackknife():
     sampler = MCSampler.init(ham, state, x=basis, key=jax.random.key(2), thermal_steps=0, n_draws=6)
     ops = {"energy": ham}
     batch = Batch(forward=4, conns=8)
-    result, samples, sqrtw, _, _ = sampler.measure(state, ops, batch=batch, optimize=True)
+    result, samples, sqrtw, _ = sampler.measure(state, ops, batch=batch, optimize=True)
     info = result["sampling"]
     assert info["n_samples"] == info["n_draws"] * info["n_chains"] == 6 * len(basis)
     assert 0 <= info["acceptance_rate"] <= 1

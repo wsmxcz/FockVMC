@@ -83,18 +83,15 @@ class VMC:
         """
         start = perf_counter()
         state, sampler = self.state, self.sampler
-        record, x, sqrtw, residual, logabs = sampler.measure(
+        record, x, sqrtw, residual = sampler.measure(
             state, self.ops, batch=self.batch, optimize=True
         )
-        state.params, self.opt_state, score = self.optimizer.update(
+        # Optimizers serialized by older checkpoints may return a third value.
+        state.params, self.opt_state, *_ = self.optimizer.update(
             state, self.opt_state, x, sqrtw, residual, backward=self.batch.backward
         )
-        alpha = None
-        if logabs is not None:
-            alpha = sampler.adapt(logabs, score)
-            sampler.alpha = alpha
 
-        jax.block_until_ready((state.params, self.opt_state, alpha))
+        jax.block_until_ready((state.params, self.opt_state))
         step = self.n_steps
         self.n_steps += 1
         return {"step": step, "time_step": perf_counter() - start, **record}

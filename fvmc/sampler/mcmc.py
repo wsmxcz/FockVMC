@@ -38,7 +38,7 @@ class MCSampler(Sampler):
     beta: float | None
     adaptive: bool
     n_draws: int = 1
-    discard_steps: int = 16
+    discard_steps: int = 1
 
     @classmethod
     def init(
@@ -52,13 +52,13 @@ class MCSampler(Sampler):
         x: ArrayLike | None = None,
         n_chains: int | None = None,
         n_draws: int = 1,
-        thermal_steps: int = 32,
-        discard_steps: int = 1,
+        thermal_steps: int = 0,
+        discard_steps: int = 0,
         batch: Batch = Batch(),
     ) -> Self:
         """Split `key` across chains and thermalize at the current parameters.
 
-        Set `alpha` in [0, 2] or use `None` to adapt from 2 after each update.
+        Set `alpha` in [0, 2] or use `None` to adapt from 2 using the energy residual.
         For Hamiltonian proposals, `beta` is the probability of measuring
         the proposed endpoint (default 0.5). With local proposals, leave
         `beta` unset to measure the chain before each transition.
@@ -214,13 +214,16 @@ class MCSampler(Sampler):
             sampling,
             n_coords=state.model.n_coords if optimize else 0,
         )
+        if logabs is not None and residual is not None:
+            self.alpha = jax.block_until_ready(self.adapt(logabs, sqrtw, residual))
         self.x, self.key = x_next, next_key
-        return record, x, sqrtw, residual, logabs
+        return record, x, sqrtw, residual
 
     @jax.jit
-    def adapt(self, logabs: jax.Array, score: jax.Array) -> jax.Array:
-        """Minimize the second-moment bound at fixed wave function."""
+    def adapt(self, logabs: jax.Array, sqrtw: jax.Array, residual: jax.Array) -> jax.Array:
+        """Minimize the energy variance bound using paired source and measured samples."""
         alpha = self.alpha
+        score = sqrtw**2 * jnp.sum(residual**2, axis=-1)
         lo, hi = logabs.min(), logabs.max()
         peak = score.max()
         valid = jnp.isfinite(lo) & jnp.isfinite(hi) & (lo < hi) & jnp.isfinite(peak) & (peak > 0)

@@ -39,9 +39,11 @@ variances, standard errors and sampling diagnostics.
 **Optimization.** [VMC.step](../api/index.md#fvmc.VMC.step) also requests
 `sqrtw` and the energy residual. `VMC.step` passes them to the optimizer
 with the variational state and sampled configurations. The optimizer applies
-its Optax transformation and returns per-sample scores for adaptive tempering.
-Only the observable named `energy` enters the residual. Additional
-observables share the measurement and appear in the record.
+its Optax transformation and returns the updated parameters and optimizer
+state. Adaptive chains use the same weights and residual during measurement
+to set the exponent for the next draw. The observable named `energy` supplies
+the residual. Additional observables share the measurement and appear in the
+record.
 
 ## State and checkpoints
 

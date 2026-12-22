@@ -25,7 +25,7 @@ def grad(tx: optax.GradientTransformation, *, dtype: DTypeLike | None = None) ->
         residual: jax.Array,
         *,
         backward: int | None = None,
-    ) -> tuple[Any, Any, jax.Array]:
+    ) -> tuple[Any, Any]:
         # Log derivatives are undefined at nodes.
         x = jnp.where(sqrtw[:, None] > 0, x, x[jnp.argmax(sqrtw)])
         model, params = state.model, state.params
@@ -51,8 +51,7 @@ def grad(tx: optax.GradientTransformation, *, dtype: DTypeLike | None = None) ->
         total = optax.tree.zeros_like(params, dtype=dtype)
         direction = jax.lax.fori_loop(0, (n_samples + size - 1) // size, step, total)
         direction = optax.tree.cast_like(direction, params)
-        score = sqrtw**2 * jnp.sum(residual**2, axis=1)
         updates, tx_state = tx.update(direction, opt_state, params)
-        return optax.apply_updates(params, updates), tx_state, score
+        return optax.apply_updates(params, updates), tx_state
 
     return Optimizer(tx.init, update)

@@ -58,4 +58,4 @@ class ExactSampler(Sampler):
             sampling,
             n_coords=state.model.n_coords if optimize else 0,
         )
-        return record, self.x, sqrtw, residual, None
+        return record, self.x, sqrtw, residual

@@ -45,10 +45,10 @@ of the stochastic contraction on the same scale.
 
 ## Measurement weights
 
-`Sampler.measure` returns `(record, x, sqrtw, residual, logabs)`.
+`Sampler.measure` returns `(record, x, sqrtw, residual)`.
 With `optimize=True`, `sqrtw` and `residual` feed the optimizer.
-`logabs` contains the log magnitudes at the source of each transition
-for adaptive tempering, or `None`.
+Adaptive tempering pairs the source log magnitudes with the energy
+contributions at the measured configurations, including recycled proposals.
 When computing statistics, row $i$ of `x`, `logpsi`, `logr` and each
 operator action must describe the same measured configuration. For two
 draws from three chains the flattened order is

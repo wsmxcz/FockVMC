@@ -22,8 +22,8 @@ class Sampler(ABC):
         batch: Batch = Batch(),
         optimize: bool = False,
     ) -> tuple:
-        """Return (record, x, sqrtw, residual, logabs) in basis or draw-major order.
+        """Return (record, x, sqrtw, residual) in basis or draw-major order.
 
         With optimize=True, compute normalized square-root weights and the
-        energy residual. Adaptive chains also return source log magnitudes.
+        energy residual. Adaptive chains use the residual to set the next exponent.
         """

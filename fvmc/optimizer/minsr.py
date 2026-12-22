@@ -48,7 +48,7 @@ def minsr(
         residual: jax.Array,
         *,
         backward: int | None = None,
-    ) -> tuple[Any, Any, jax.Array]:
+    ) -> tuple[Any, Any]:
         # Log derivatives are undefined at nodes.
         x = jnp.where(sqrtw[:, None] > 0, x, x[jnp.argmax(sqrtw)])
         history, variance, tx_state = opt_state
@@ -63,7 +63,6 @@ def minsr(
         modes = gram @ gauge
         modes -= 0.5 * gauge @ (gauge.T @ modes)
         gram -= modes @ gauge.T + gauge @ modes.T
-        blocks = gram.reshape(len(x), n, len(x), n).diagonal(axis1=0, axis2=2)
         gram = gram.at[jnp.diag_indices(len(gram))].add(shift)
         solve = partial(jsp_linalg.cho_solve, jsp_linalg.cho_factor(gram, lower=True))
 
@@ -86,14 +85,6 @@ def minsr(
         else:
             coeff = solve(rhs)
 
-        # Squared centered normal-equation residual, up to the common shift².
-        a = coeff.reshape(len(x), n)
-        v = ((gram @ coeff if nu else rhs) - shift * coeff).reshape(a.shape)
-        w = sqrtw**2
-        score = jnp.einsum("ni,ijn,nj->n", a, blocks, a)
-        score += w * (w * jnp.vdot(a, v) - 2 * (a * v).sum(axis=1))
-        score = jnp.maximum(score, 0)
-
         direction = vjp(coeff - gauge @ (gauge.T @ coeff))[0]
         if nu:
             direction = optax.tree.mul(inv_metric, direction)
@@ -106,6 +97,6 @@ def minsr(
 
         updates, tx_state = tx.update(direction, tx_state, params)
         history = direction if mu or nu else None
-        return optax.apply_updates(params, updates), (history, variance, tx_state), score
+        return optax.apply_updates(params, updates), (history, variance, tx_state)
 
     return Optimizer(init, update)

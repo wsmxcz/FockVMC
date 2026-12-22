@@ -3,9 +3,10 @@
 `fvmc.sampler` provides exact summation and Markov chain sampling.
 Each Monte Carlo measurement collects `n_chains * n_draws` samples.
 Set `alpha` in [0, 2] for a fixed exponent or use `None` to start at 2 and
-adapt after each update. The default exponent is 2.
-MinSR uses squared normal-equation residual contributions.
-Grad and SR use squared energy contributions. `expect` leaves the exponent fixed.
+adapt during optimization. The default exponent is 2.
+Adaptive tempering uses $w_i^2 |E_L(x_i)-\widehat E|^2$ to minimize a bound
+on the energy estimator's variance under an independent-draw approximation.
+`expect` leaves the exponent fixed.
 
 ::: fvmc.sampler.ExactSampler
 

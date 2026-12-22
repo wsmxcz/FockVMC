@@ -36,7 +36,7 @@ x = sector.reference(4096)
 model = Backflow(sector, width=(256,), activation=jax.nn.silu, spin=0, dtype=jnp.float32)
 state = VState.init(model, x, key=init_key, reference=(occ, occ))
 
-sampler = MCSampler.init(ham, state, key=chain_key, x=x, alpha=None, beta=0.5, discard_steps=16)
+sampler = MCSampler.init(ham, state, key=chain_key, x=x, alpha=None, beta=0.5)
 optimizer = minsr(optax.sgd(0.03))
 
 path = "runs/h2o"

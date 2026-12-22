@@ -7,237 +7,132 @@
   library.onload = () => figures.forEach(figure => enhance(figure).catch(console.error))
   document.head.append(library)
 
-  function element(tag, className = "", text = "") {
-    const node = document.createElement(tag)
-    node.className = className
-    node.textContent = text
-    return node
-  }
-
-  function unitLabel(unit) {
-    const label = element("small")
-    if (unit.startsWith("J₁")) {
-      label.append(element("var", "", "J"), element("sub", "", "1"))
-    } else if (unit.startsWith("t")) {
-      label.append(element("var", "", "t"))
-    } else if (unit === "10⁻³ Ha²") {
-      label.append("10", element("sup", "", "−3"), " Ha")
-    } else {
-      label.textContent = unit
-    }
-    if (unit.endsWith("²")) label.append(element("sup", "", "2"))
-    return label
-  }
-
-  function tick(v) {
-    if (!v || (Math.abs(v) >= .01 && Math.abs(v) < 1000)) return String(v).replace("-", "−")
-    const sign = v < 0 ? "−" : ""
-    const exponent = Math.round(Math.log10(Math.abs(v)))
-    return sign + "10<sup>" + String(exponent).replace("-", "−") + "</sup>"
-  }
-
-  function average(values, windowSize) {
+  function average(values, size) {
     let sum = 0
-    const result = []
-    for (let i = 0; i < values.length; i++) {
-      sum += values[i]
-      if (i >= windowSize) sum -= values[i - windowSize]
-      if (i >= windowSize - 1) result.push(sum / windowSize)
-    }
-    return result
-  }
-
-  // Keep the original units for averaging and inspecting individual updates.
-  function traces(chart, labels, windowSize, axis) {
-    const raw = [], curves = []
-    chart.series.forEach(({values, errors}, i) => {
-      const {name, color, reference} = labels[i]
-      const line = {color, width: 2.15, simplify: false}
-      const trace = {
-        type: "scatter", mode: "lines", name, line, x0: 0, dx: 1,
-        y: values.map(axis), customdata: values, hoverinfo: "none"
-      }
-      if (windowSize) {
-        raw.push({...trace, meta: "raw", opacity: labels.length === 3 ? .17 : .24,
-          line: {...line, width: 1}})
-        const means = average(values, windowSize)
-        curves.push({...trace, x0: (windowSize - 1) / 2, customdata: means,
-          y: means.map(axis), hoverinfo: "skip"})
-      } else {
-        if (reference || errors) {
-          trace.mode = chart.series.length === 1 ? "markers" : "lines+markers"
-          trace.marker = {color, size: reference ? 12 : 8, symbol: reference ? "square-open" : "circle"}
-          if (reference) trace.line.dash = "dash"
-          if (errors) trace.error_y = {array: errors, type: "data", color, width: 5, thickness: 1.6}
-        }
-        curves.push(trace)
-      }
+    const means = []
+    values.forEach((value, i) => {
+      sum += value
+      if (i >= size) sum -= values[i - size]
+      if (i >= size - 1) means.push(sum / size)
     })
-    return raw.concat(curves)
+    return means
   }
 
-  async function draw(chart, img, labels, {window: windowSize, spin, charts}) {
-    const last = chart === charts.at(-1)
-    const {title, unit, limits, ticks, scale} = chart
-    function axis(value) {
-      if (scale === "log") return Math.log10(value)
-      return scale ? Math.asinh(value / scale) : value
-    }
-    const metric = element("div", "metric")
-    const header = element("header", "", title)
-    const output = element("output")
-    header.append(unitLabel(unit), output)
-    const plot = element("div", "plot")
-    plot.setAttribute("aria-label", img.alt)
-    metric.append(header, plot)
-    const count = chart.series[0].values.length
-    const padding = .3
-    const range = spin ? [-padding, count - 1 + padding] : [0, count]
-    const margin = {l: 52, r: 22, b: last ? 50 : 10, t: 10}
-    const layout = {
-      width: img.parentElement.clientWidth, height: 183 + margin.t + margin.b, margin,
-      font: {family: getComputedStyle(img).fontFamily, size: 13, color: "#53677c"},
-      hovermode: "x", hoverdistance: 48, showlegend: false,
-      xaxis: {
-        range, nticks: 6, dtick: spin ? 1 : undefined, showticklabels: last,
-        showgrid: false, zeroline: false, showspikes: false,
-        title: last ? {text: spin ? "Total spin <i>S</i>" : "Update", standoff: 8, font: {size: 14}} : undefined
-      },
-      yaxis: {
-        range: limits.map(axis), tickvals: ticks.map(axis), ticktext: ticks.map(v => tick(v) + "  "),
-        gridcolor: "#e5ebf0", zeroline: scale !== "log", zerolinecolor: "#a7b8c7"
-      }
-    }
-    await Plotly.newPlot(plot, traces(chart, labels, windowSize, axis), layout,
-      {displayModeBar: false, doubleClick: false, scrollZoom: false})
-    const cursor = element("div", "cursor")
-    cursor.style.insetBlock = `${margin.t}px ${margin.b}px`
-    cursor.hidden = true
-    plot.append(cursor)
-    const initial = {"xaxis.range": [...range], "yaxis.range": limits.map(axis)}
-    return {metric, plot, cursor, output, initial}
-  }
-
-  function formatValue(value, error) {
-    if (!error) return value.toLocaleString("en-US", {maximumSignificantDigits: 5})
-    const digits = Math.max(0, 1 - Math.floor(Math.log10(error)))
-    return value.toFixed(digits) + " ± " + error.toPrecision(2)
-  }
-
-  function showValues({plot, output, cursor}, x) {
-    const {margin, width, xaxis} = plot.layout
-    const [lo, hi] = xaxis.range
-    const fraction = (x - lo) / (hi - lo)
-    cursor.style.left = margin.l + fraction * (width - margin.l - margin.r) + "px"
-    cursor.hidden = false
-    if (xaxis.showticklabels) cursor.replaceChildren(element("span", "", x))
-
-    output.replaceChildren()
-    for (const trace of plot.data) {
-      if (trace.visible === false || trace.hoverinfo === "skip") continue
-      const index = Math.round(x - trace.x0)
-      const value = trace.customdata[index]
-      if (value == null) continue
-      const label = element("span", "", formatValue(value, trace.error_y?.array[index]))
-      label.style.color = trace.line.color
-      label.title = trace.name
-      output.append(label)
-    }
-  }
-
-  function clearValues(panels) {
-    for (const {cursor, output} of panels) {
-      cursor.hidden = true
-      output.replaceChildren()
-    }
-  }
-
-  function controls(legend, labels, panels, hasNoise) {
-    const visible = new Set(labels.map(label => label.name))
-    let noise = hasNoise
-
-    function refresh() {
-      clearValues(panels)
-      for (const {plot} of panels) {
-        Plotly.restyle(plot, {
-          visible: plot.data.map(t => plot.data.length === 1 || (visible.has(t.name) && (noise || t.meta !== "raw"))),
-          hoverinfo: plot.data.map(t => noise && t.meta !== "raw" ? "skip" : "none")
-        })
-      }
-    }
-
-    function toggle(label, className, change) {
-      const button = element("button", className, label)
-      button.type = "button"
-      button.setAttribute("aria-pressed", true)
-      button.onclick = () => {
-        button.setAttribute("aria-pressed", change())
-        refresh()
-      }
-      return button
-    }
-    legend.replaceChildren()
-    for (const {name, color, reference, item} of labels) {
-      const button = toggle("", reference ? "series reference" : "series", () => {
-        if (!visible.has(name)) visible.add(name)
-        else if (visible.size > 1) visible.delete(name)
-        return visible.has(name)
-      })
-      button.append(item)
-      button.style.setProperty("--series", color)
-      legend.append(button)
-    }
-    const actions = element("div", "actions")
-    legend.append(actions)
-    const reset = element("button", "reset", "Reset")
-    reset.hidden = true
-    reset.type = "button"
-    actions.append(reset)
-    if (hasNoise) actions.append(toggle("Noise", "noise", () => noise = !noise))
-
-    return reset
-  }
-
-  function linkPanels(figure, panels, reset) {
-    const inspect = ({points}) => panels.forEach(panel => showValues(panel, points[0].x))
-    reset.onclick = () => {
-      clearValues(panels)
-      for (const {plot, initial} of panels) Plotly.relayout(plot, structuredClone(initial))
-      reset.hidden = true
-    }
-    for (const {plot} of panels) {
-      plot.on("plotly_hover", inspect)
-      plot.on("plotly_click", inspect)
-      plot.on("plotly_unhover", () => clearValues(panels))
-      plot.on("plotly_doubleclick", reset.onclick)
-      plot.on("plotly_relayout", event => {
-        if ("xaxis.range[0]" in event) {
-          for (const other of panels) {
-            if (other.plot !== plot) Plotly.relayout(other.plot, {"xaxis.range": [...plot.layout.xaxis.range]})
-          }
-        }
-        if ("xaxis.range[0]" in event || "yaxis.range[0]" in event) reset.hidden = false
-      })
-    }
-    new ResizeObserver(() => {
-      for (const {plot} of panels) {
-        if (plot.layout.width !== figure.clientWidth) Plotly.relayout(plot, {width: figure.clientWidth})
-      }
-    }).observe(figure)
+  function tick(value) {
+    if (value > 0 && value < 0.001) return "10<sup>−" + -Math.log10(value) + "</sup>"
+    return String(value).replace("-", "−")
   }
 
   async function enhance(figure) {
     const images = [...figure.querySelectorAll("img")]
     const response = await fetch(images[0].src.replace(/\.svg$/, ".json"))
-    const data = await response.json()
-    const legend = figure.querySelector("figcaption")
-    const labels = [...legend.children].map(item => ({
-      item, name: item.textContent, reference: item.classList.contains("reference"),
-      color: getComputedStyle(item).getPropertyValue("--series").trim()
+    const {charts, spin, window: size} = await response.json()
+    const caption = figure.querySelector("figcaption")
+    const labels = [...caption.children].map(item => ({
+      name: item.textContent,
+      color: getComputedStyle(item).getPropertyValue("--series").trim(),
+      reference: item.classList.contains("reference")
     }))
-    const panels = await Promise.all(data.charts.map((chart, i) => draw(chart, images[i], labels, data)))
-    panels.forEach(({metric}, i) => images[i].replaceWith(metric))
-    const reset = controls(legend, labels, panels, data.window > 0)
-    linkPanels(figure, panels, reset)
+
+    const plot = document.createElement("div")
+    plot.setAttribute("aria-label", images.map(img => img.alt).join(" "))
+    const layout = {
+      width: figure.clientWidth, height: 540,
+      margin: {l: 48, r: 20, t: 36, b: 48},
+      font: {family: getComputedStyle(figure).fontFamily, size: 13, color: "#506278"},
+      showlegend: false, hovermode: "x unified", hoversubplots: "axis",
+      xaxis: {
+        anchor: "y2", title: {text: spin ? "Total spin <i>S</i>" : "Update"},
+        range: spin ? [-0.3, 5.3] : [0, 1000],
+        nticks: 6, dtick: spin ? 1 : undefined, showgrid: false, zeroline: false,
+        spikethickness: 1
+      },
+      annotations: []
+    }
+
+    const raw = [], lines = []
+    charts.forEach(({title, unit, limits, ticks, scale, series}, panel) => {
+      // Transform only the plotted coordinates. Averages and hover values retain physical units.
+      const axis = scale === "log" ? Math.log10 : scale ? v => Math.asinh(v / scale) : v => v
+      const domain = panel ? [0, 0.43] : [0.57, 1]
+      layout[panel ? "yaxis2" : "yaxis"] = {
+        domain, range: limits.map(axis), tickvals: ticks.map(axis),
+        ticktext: ticks.map(tick), ticklabelstandoff: 5,
+        gridcolor: "#e6ebf1", zeroline: scale !== "log", zerolinecolor: "#adbaca"
+      }
+      layout.annotations.push({
+        xref: "paper", yref: "paper", x: 0, y: domain[1], xanchor: "left", yanchor: "bottom",
+        showarrow: false, yshift: 8, font: {size: 15, color: "#20354c"},
+        text: "<b>" + title + "</b>" + (unit ? "  (" + unit + ")" : "")
+      })
+
+      series.forEach(({values, errors}, i) => {
+        const {name, color, reference} = labels[i]
+        const trace = {
+          name, yaxis: panel ? "y2" : "y",
+          mode: spin ? "lines+markers" : "lines",
+          line: {color, width: 2, dash: reference ? "dash" : "solid"},
+          y: values.map(axis), customdata: values,
+          hovertemplate: name + " · " + title + "<br>%{customdata:.4~g}" +
+            (errors ? " ± %{error_y.array:.2g}" : "") + " " + unit + "<extra></extra>"
+        }
+        if (size) {
+          raw.push({...trace, opacity: 0.16, line: {color, width: 1}, hoverinfo: "skip", hovertemplate: null})
+          const means = average(values, size)
+          trace.x0 = (size - 1) / 2
+          trace.customdata = means
+          trace.y = means.map(axis)
+        }
+        if (spin) {
+          if (series.length === 1) trace.mode = "markers"
+          trace.marker = {size: reference ? 11 : 7, symbol: reference ? "square-open" : "circle"}
+          if (errors) trace.error_y = {type: "data", array: errors, color, thickness: 1.5}
+        }
+        lines.push(trace)
+      })
+    })
+
+    const traces = raw.concat(lines)
+    await Plotly.newPlot(plot, traces, layout, {displayModeBar: false, doubleClick: "reset"})
+    figure.replaceChildren(caption, plot)
+    const buttons = [...caption.children].map((item, i) => {
+      const button = document.createElement("button")
+      button.type = "button"
+      button.className = item.className
+      button.style.setProperty("--series", labels[i].color)
+      button.setAttribute("aria-pressed", "true")
+      button.onclick = () => {
+        const active = button.getAttribute("aria-pressed") === "true"
+        if (active && buttons.filter(pressed).length === 1) return
+        button.setAttribute("aria-pressed", !active)
+        refresh()
+      }
+      button.append(...item.childNodes)
+      item.replaceWith(button)
+      return button
+    })
+    const toggle = document.createElement("input")
+    if (size) {
+      toggle.type = "checkbox"
+      toggle.checked = true
+      toggle.onchange = refresh
+      const label = document.createElement("label")
+      label.append(toggle, "Raw data")
+      label.title = "Lines show the centered " + size + "-update mean"
+      caption.append(label)
+    }
+    function pressed(button) {
+      return button.getAttribute("aria-pressed") === "true"
+    }
+
+    function refresh() {
+      const active = labels.filter((_, i) => pressed(buttons[i]))
+      const visible = traces.map((trace, i) =>
+        (i >= raw.length || toggle.checked) && active.some(label => label.name === trace.name))
+      Plotly.restyle(plot, {visible})
+    }
+    new ResizeObserver(() => {
+      if (layout.width !== figure.clientWidth) Plotly.relayout(plot, {width: figure.clientWidth})
+    }).observe(figure)
   }
 })()

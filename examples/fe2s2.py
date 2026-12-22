@@ -30,9 +30,7 @@ x = slater_sample(sector, ca, cb, n_samples=4096, key=sample_key, spin=spin)
 model = Backflow(sector, width=(256,), activation=jax.nn.silu, spin=spin, dtype=jnp.float32)
 state = VState.init(model, x, key=init_key, reference=(ca, cb))
 
-sampler = MCSampler.init(
-    ham, state, key=chain_key, x=x, alpha=None, beta=0.5, thermal_steps=1024, discard_steps=16
-)
+sampler = MCSampler.init(ham, state, key=chain_key, x=x, alpha=None, beta=0.5)
 optimizer = minsr(optax.sgd(0.03))
 
 path = f"runs/fe2s2/S{spin}"

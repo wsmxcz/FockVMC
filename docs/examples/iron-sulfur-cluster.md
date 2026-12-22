@@ -39,16 +39,15 @@ Energy errors are measured relative to the [GPU-FCI energies](https://doi.org/10
 
 ## Spin gaps
 
-Each VMC energy is estimated over 128 batches at fixed optimized
-parameters. Both methods use their own singlet reference, $\Delta E_S=E_S-E_0$.
+After optimization, each of 4,096 chains contributes 128 consecutive
+measurements at fixed parameters. Both methods use their own singlet reference, $\Delta E_S=E_S-E_0$.
 
 <figure class="benchmark">
   <figcaption><span>FockVMC</span><span class="reference">GPU-FCI</span></figcaption>
   <img src="../assets/figures/fe2s2.svg" alt="Both spin ladders rise with S. The largest gap difference occurs at S = 5.">
-  <img src="../assets/figures/fe2s2-error.svg" alt="The energy estimate for S = 5 agrees with FCI within one standard error.">
+  <img src="../assets/figures/fe2s2-error.svg" alt="The smallest energy error occurs at S = 5.">
 </figure>
 
-For $S=0$ through $4$, the energy errors partly cancel in the
-gaps. The $S=5$ energy agrees with FCI within one Monte Carlo standard
-error. The singlet energy is higher than its FCI reference, so the
-$S=5$ gap is underestimated.
+The singlet energy lies $1.10 \pm 0.10$ mHa above GPU-FCI, while the
+$S=5$ energy lies $0.18 \pm 0.08$ mHa above it. Subtracting the singlet
+energy therefore underestimates the $S=5$ gap by $0.92 \pm 0.13$ mHa.

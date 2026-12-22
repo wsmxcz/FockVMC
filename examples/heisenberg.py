@@ -39,7 +39,7 @@ state = VState.init(model, x, key=init_key)
 visible = state.params["visible"]
 state.params["visible"] = visible.at[sublattice, 1].set(-0.5 * jnp.pi)
 
-sampler = MCSampler.init(sector, state, key=chain_key, x=x, discard_steps=16)
+sampler = MCSampler.init(sector, state, key=chain_key, x=x)
 optimizer = minsr(optax.sgd(0.03))
 
 path = f"runs/heisenberg/J2-{j2:g}"

@@ -17,7 +17,8 @@ into a notebook at the repository root.
 
 | Setting | Value |
 |:--|:--|
-| Monte Carlo sampling | 4096 chains/samples |
+| Monte Carlo sampling | 4,096 chains · one sample per chain per update |
+| Monte Carlo steps | 128 initial thermalization steps · 16 discarded steps per update |
 | Optimization | MinSR · 1,000 updates · learning rate 0.03 |
 | Fermionic wave function | Backflow · one hidden layer of 256 units · SiLU |
 | Random seed | 0 |

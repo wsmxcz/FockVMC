@@ -22,19 +22,19 @@ coupled determinants. For uniform proposals among symmetry-allowed
 single and double excitations, replace the sampler and output path.
 
 ```python
-sampler = MCSampler.init(sector, state, key=chain_key, x=x, discard_steps=16)
+sampler = MCSampler.init(sector, state, key=chain_key, x=x)
 path = "runs/h2o/mc"
 ```
 
 ## Results
 
-The plots show a previous comparison of the two proposals.
-
 <figure class="benchmark">
   <figcaption><span>Local</span><span>Hamiltonian</span></figcaption>
   <img src="../assets/figures/h2o.svg" alt="The energy with Hamiltonian proposals approaches the full CI reference more closely.">
-  <img src="../assets/figures/h2o-acceptance.svg" alt="The Hamiltonian proposal accepts more moves throughout optimization.">
+  <img src="../assets/figures/h2o-acceptance.svg" alt="The Hamiltonian proposal has a higher average acceptance rate.">
 </figure>
 
-At the same update count, the Hamiltonian proposal has a higher acceptance rate
-and recovers more of the correlation energy than the local proposal.
+Over the last 100 updates, the Hamiltonian sampler accepted 16.1% of moves
+and the local sampler accepted 0.16%. Their mean energy errors relative
+to full CI were 0.09 and 10.52 mHa, respectively. The Hamiltonian sampler
+also adapts the sampling exponent, while the local sampler keeps it fixed.

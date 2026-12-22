@@ -52,8 +52,8 @@ class MCSampler(Sampler):
         x: ArrayLike | None = None,
         n_chains: int | None = None,
         n_draws: int = 1,
-        thermal_steps: int = 0,
-        discard_steps: int = 0,
+        thermal_steps: int = 128,
+        discard_steps: int = 16,
         batch: Batch = Batch(),
     ) -> Self:
         """Split `key` across chains and thermalize at the current parameters.

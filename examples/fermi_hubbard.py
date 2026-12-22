@@ -34,7 +34,7 @@ x = slater_sample(sector, ca, cb, n_samples=4096, key=sample_key)
 model = Backflow(sector, width=(256,), activation=jax.nn.silu, spin=0, dtype=jnp.float32)
 state = VState.init(model, x, key=init_key, reference=(ca, cb))
 
-sampler = MCSampler.init(sector, state, key=chain_key, x=x, discard_steps=16)
+sampler = MCSampler.init(sector, state, key=chain_key, x=x)
 optimizer = minsr(optax.sgd(0.03))
 
 path = f"runs/fermi_hubbard/U{u:g}"
